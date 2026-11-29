@@ -4,7 +4,7 @@
 // Chaque variante est assemblée une fois et ses deux géométries fusionnées (pièces, contours) gardées en cache ;
 // chaque bâtiment posé reçoit son propre groupe qui les partage (un groupe ne se pose pas à deux endroits).
 // Les coordonnées locales des modèles repris de la maquette ne doivent pas bouger : vie.js y place ses personnages.
-import { THREE, SQ3, hache } from './scene.js';
+import { THREE, SQ3, hache, qualite, chaqueImage } from './scene.js';
 import { MAT, CONT, lot, put, fusion, boite, cyl, cone, sphere } from './toon.js';
 
 export const RW = 10, ECH_BAT = 0.1;
@@ -299,6 +299,110 @@ function decorQuartier(L, E) {
     for (const b of [-0.95, 0.95]) { [x, y, z] = at(0, 0.45, b); put(L, boite(1.8, 0.1, 0.32), BOIS, x, y, z, T.ry, 0.04); }
     [x, y, z] = at(0.4, 1.17, 0); put(L, boite(0.18, 0.3, 0.18), 0xffe0a0, x, y, z, 0, 0.03); T.lampe = [x, y + 0.05, z];
     for (const n of [-0.5, 0.2]) { [x, y, z] = at(n, 1.05, 0.2); put(L, cyl(0.12, 0.12, 0.05, 8), 0xe8e2d0, x, y, z, 0, 0); }
+  }
+}
+
+// ------------------------------------------------------------------ l'empire : les bâtiments des chaînes à emplacements (SPEC-EMPIRE, module 4)
+/** Où animations.js accroche ce qui bouge sur ces bâtiments (coordonnées du modèle) : une seule source pour les deux fichiers. */
+export const PIECES_EMPIRE = {
+  coque: { x: -1, y: 1.7, z: -0.5, lg: 8, lr: 2.8, h: 2.3 },  // la carcasse du chantier naval : quille (y), longueur, largeur, hauteur
+  echafaud: 3.1,                                              // le plancher des charpentiers, devant la coque
+  pompe: [-5.4, 2.5, 4.4],                                    // le pivot du balancier de la cale sèche
+  pont: 2.95,                                                 // le pont du navire à sec
+  cour: [[-2.6, 1.9], [2.6, 1.9], [2.6, -1.9], [-2.6, -1.9]], tambour: [0.9, -2.5],  // la cour de l'école militaire
+  portes: [[0.03, -3.3], [5.3, 3.9]],                         // université : porte du collège, porte de la bibliothèque
+  cloche: [-3.4, 6.2, 1.45],                                 // le pivot de la cloche du séminaire
+  procession: [[-3.4, 2.4], [-1.4, 4.4], [3.8, 4.8], [-1.4, 4.4]],
+  phare: { x: 2.4, z: -0.4, base: 1.2, h: { ancien: 6.5, lumieres: 8, empire: 9, industrie: 10.5 } },  // le feu est à base + h + 0,75
+  // la route de la douane, barrière en x = 0 ; T : le cycle (s) de la charrette (animations.js) ; ouverte(u) : l'ouverture du bras (0 fermé
+  // en travers de la route, 1 ouvert le long) à l'instant u du cycle : il s'ouvre quand la charrette attend, se rabat après son passage
+  barriere: { x: 0, z: 3.4, T: 18, ouverte: u => { const l = (a, b) => { const f = Math.max(0, Math.min(1, (u - a) / (b - a))); return f * f * (3 - 2 * f); }; return l(0.3, 0.42) * (1 - l(0.7, 0.8)); } },
+  manege: [4.2, -2.6],                                        // le moulin à sucre
+  rangs: [0.4, 1.9, 3.4, 4.9, 6.4],                           // les rangs des plantations (z)
+  terrasse: z => 0.3 + (6.4 - z) * 0.16,                      // la hauteur des terrasses de thé
+};
+/** Un appentis ouvert sur poteaux, toit en prisme le long de x. */
+function hangar(L, x, z, w, d, h, toitC, poteau = BOIS) {
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(L, boite(0.22, h, 0.22), poteau, x + sx * (w / 2 - 0.15), h / 2, z + sz * (d / 2 - 0.15), 0, 0.05);
+  toit(L, d + 0.4, w + 0.4, Math.min(1.4, d * 0.4), toitC, x, h, z, Math.PI / 2);
+}
+/** Une cheminée de pierre ou de brique ; vapeur : une fumée blanche, sinon noire (usine). */
+function cheminee(L, ex, x, z, h, vapeur = false) { put(L, cyl(0.4, 0.55, h, 8), EPOQUE === 'industrie' ? 0xb0644c : PIERRE, x, h / 2, z, 0, 0.12); ex.fum.push([x, h + 0.4, z, vapeur ? 'fumee' : true]); }
+/** Un navire à sec, proue vers +x : coque, bande des sabords, mâts nus et vergues ; vapeur à coque noire et cheminée à l'ère industrielle. */
+function navire(L, x, y, z, lg, lr, h) {
+  const ind = EPOQUE === 'industrie', coqueC = ind ? 0x2b2f33 : 0x6b4224, bande = ind ? 0xe8e4d8 : EPOQUE === 'empire' ? 0xe0b23a : 0x2b2b2b;
+  put(L, boite(lg, h, lr), coqueC, x, y + h / 2, z, 0, 0.1);
+  const proue = cone(lr * 0.71, 2.4, 4); proue.rotateY(Math.PI / 4); proue.rotateZ(-Math.PI / 2); proue.scale(1, h / lr, 1);
+  put(L, proue, coqueC, x + lg / 2 + 1.2, y + h / 2, z, 0, 0.1);
+  put(L, boite(1.8, h * 0.45, lr), coqueC, x - lg / 2 + 0.9, y + h * 1.2, z, 0, 0.08);  // dunette
+  put(L, boite(lg - 0.2, 0.1, lr - 0.2), 0xc9a06a, x, y + h, z, 0, 0);                  // pont
+  put(L, boite(lg + 0.04, h * 0.2, lr + 0.04), bande, x, y + h * 0.66, z, 0, 0);
+  if (!ind) for (let i = 0; i < 7; i++) for (const s of [-1, 1]) put(L, boite(0.34, 0.26, 0.04), 0x1f1f1f, x - lg / 2 + 1.3 + i * (lg - 2.4) / 6, y + h * 0.66, z + s * (lr / 2 + 0.04), 0, 0);
+  const mats = ind ? [-0.3, 0.3] : [-0.3, 0.05, 0.32];
+  for (const u of mats) { const mx = x + u * lg, hm = u === 0.05 ? 7 : 5.6; put(L, boite(0.24, hm, 0.24), BOIS, mx, y + h + hm / 2, z, 0, 0.06); for (const k of [0.45, 0.8]) put(L, boite(0.14, 0.14, lr * (1.3 - k * 0.5)), BOIS, mx, y + h + hm * k, z, 0, 0); }
+  put(L, boite(2.6, 0.18, 0.18).rotateZ(0.35), BOIS, x + lg / 2 + 2, y + h + 0.5, z, 0, 0);  // beaupré
+  if (ind) put(L, cyl(0.42, 0.42, 2.4, 10), 0x1f1f1f, x, y + h + 1.2, z, 0, 0.06);
+}
+/** La plantation d'une denrée coloniale : maison de maître à véranda (volets aux couleurs du camp), rangs de la culture, séchoir ou moulin. */
+function plantation(L, ex, E, culture) {
+  const ep = EPOQUE, neige = SAISON === 0 && NEIGE, R = PIECES_EMPIRE.rangs, the = culture === 'the';
+  put(L, cyl(RW * 0.86, RW * 0.9, 0.28, 6), neige ? 0xeef2f6 : the ? 0x8fb35a : 0xb08a5a, 0, 0.14, 0, 0, 0);  // sous 0,3 : la terre ne noircit pas en ruine
+  // la maison de maître : chaume de palmes en 1700, tuiles, ardoise, tôle à l'ère industrielle ; la véranda court tout autour
+  const mx = -2.4, mz = -4, t = ep === 'ancien' ? 0xc9a14f : ep === 'lumieres' ? 0xc4493a : ep === 'empire' ? ARDOISE : 0x8d969e, mur = ep === 'empire' ? 0xe9e0ca : 0xf6f0e0;
+  put(L, boite(4.8, 0.4, 3.8), 0x8b5a2b, mx, 0.2, mz, 0, 0.08);
+  put(L, boite(3.4, 2.1, 2.4), mur, mx, 1.45, mz, 0, 0.12);
+  for (const [dx, dz] of [[-2.25, 1.75], [2.25, 1.75], [-2.25, -1.75], [2.25, -1.75], [0, 1.75], [-1.1, 1.75], [1.1, 1.75]]) put(L, boite(0.14, 2, 0.14), 0xf2efe6, mx + dx, 1.4, mz + dz, 0, 0);
+  toit(L, 4.2, 5.2, 1.6, t, mx, 2.4, mz, Math.PI / 2);
+  put(L, boite(0.6, 1.3, 0.06), BOIS, mx, 1.05, mz + 1.23, 0, 0);
+  for (const dx of [-1.1, 1.1]) { put(L, boite(0.5, 0.7, 0.06), VITRE, mx + dx, 1.5, mz + 1.23, 0, 0); for (const v of [-1, 1]) put(L, boite(0.18, 0.72, 0.05), ROYAUME, mx + dx + v * 0.36, 1.5, mz + 1.25, 0, 0); }
+  if (rnd() < 0.7) { put(L, boite(0.4, 1, 0.4), PIERRE, mx + 1, 3.3, mz - 0.4, 0, 0.1); ex.fum.push([mx + 1, 3.9, mz - 0.4, false]); }
+  mat(L, ex, mx - 2.9, mz + 2.2, 6);
+  // les rangs de la culture (le thé en terrasses), à la couleur de la saison
+  const vert = SAISON === 3 ? 0x8a9a3a : SAISON === 0 ? 0x6a8a4a : 0x4f9a3a;
+  R.forEach((z, r) => {
+    const xm = Math.min(6.6, (8.4 - Math.abs(z)) / 0.577), x0 = -6.2;
+    if (the) { const y = PIECES_EMPIRE.terrasse(z); put(L, boite(xm - x0 + 0.8, y, 1.5), 0x9a7a4a, (x0 + xm) / 2, y / 2, z, 0, 0.1); put(L, cyl(0.42, 0.42, xm - x0, 8).rotateZ(Math.PI / 2), neige ? 0xeef2f6 : 0x5fae3e, (x0 + xm) / 2, y + 0.35, z - 0.2, 0, 0.08); return; }
+    for (let x = x0 + (r % 2) * 0.5; x <= xm; x += culture === 'cafe' ? 1.5 : 1.1) {
+      if (culture === 'sucre') { put(L, cone(0.45, 2.3, 5), SAISON === 3 ? 0xb8b84a : 0x8fc44a, x, 1.25, z, rnd() * 3, 0.08); put(L, cyl(0.07, 0.07, 1.4, 4), 0xb8a85a, x + 0.2, 0.7, z, 0, 0); }
+      else if (culture === 'tabac') { put(L, cyl(0.06, 0.06, 1.6, 4), 0x5a8a3a, x, 0.8, z, 0, 0); for (const [y, s] of [[0.5, 0.6], [0.95, 0.48], [1.35, 0.34]]) put(L, sphere(s, 0).scale(1, 0.4, 0.75), vert, x, y, z, rnd() * 3, 0.06); put(L, sphere(0.12, 0), 0xe89ab0, x, 1.7, z, 0, 0); }
+      else if (culture === 'cafe') { put(L, sphere(0.48, 1).scale(1, 1.4, 1), 0x2f6a2a, x, 0.95, z, 0, 0.08); for (let k = 0; k < 4; k++) put(L, sphere(0.11, 0), 0xd0302a, x + Math.cos(k * 1.6) * 0.45, 0.7 + k * 0.22, z + Math.sin(k * 1.6) * 0.4, 0, 0); }
+      else if (culture === 'coton') { put(L, sphere(0.48, 0), SAISON === 3 ? 0x7a6a3a : 0x5a8a3a, x, 0.65, z, 0, 0.06); for (let k = 0; k < 4; k++) put(L, sphere(0.17, 0), 0xfaf8f2, x + Math.cos(k * 1.6) * 0.38, 0.9 + (k % 2) * 0.15, z + Math.sin(k * 1.6) * 0.32, 0, 0); }
+      else if (culture === 'epices') { put(L, cyl(0.07, 0.07, 2.4, 4), BOIS, x, 1.2, z, 0, 0); put(L, sphere(0.45, 0).scale(1, 1.6, 1), 0x3f7f34, x, 1.3, z, rnd() * 3, 0.06); for (let k = 0; k < 3; k++) put(L, sphere(0.09, 0), 0xb8322a, x + 0.4, 0.9 + k * 0.4, z + (k - 1) * 0.2, 0, 0); }
+      else { put(L, sphere(0.45, 0).scale(1, 0.85, 1), 0x4f7f6a, x, 0.6, z, rnd() * 3, 0.06); put(L, sphere(0.12, 0), 0xa98ad9, x, 1, z, 0, 0); }  // indigotiers
+    }
+  });
+  // le séchoir ou le moulin de la denrée, au fond à droite ; une machine à vapeur à l'ère industrielle
+  const ind = ep === 'industrie', tH = ep === 'ancien' ? 0xc9a14f : t;
+  if (culture === 'sucre') {
+    const [x, z] = PIECES_EMPIRE.manege;
+    put(L, cyl(2, 2, 0.12, 16), 0xb89a6a, x, 0.32, z, 0, 0);  // l'aire du manège (le bras et la bête : animations.js)
+    for (const a of [0, 2.1, 4.2]) put(L, cyl(0.28, 0.28, 1.1, 8), 0x7a5a3a, x + Math.cos(a) * 0.32, 0.9, z + Math.sin(a) * 0.32, 0, 0.05);
+    put(L, boite(1.2, 0.18, 1.2), BOIS, x, 1.55, z, 0, 0.05);
+    if (ind) put(L, boite(0.3, 1.7, 0.3), 0x3a3f44, x, 0.85, z + 1.15, 0, 0.05);  // le palier du volant de la machine
+    edifice(L, E, 2.6, 2.2, 2, 2.1, -5.6, { mur: ind ? 0xb7634a : mur, toit: tH });  // la sucrerie, où l'on cuit le jus
+    cheminee(L, ex, 3.2, -6.2, ind ? 6 : 3.4, !ind);
+    if (ind) cheminee(L, ex, 1.1, -6.3, 3, true);
+  } else if (culture === 'tabac') {
+    put(L, boite(3.2, 3, 2.2), 0x6b4a2b, 4, 1.5, -3.6, 0, 0.12); toit(L, 2.6, 3.6, 1.4, tH, 4, 3, -3.6, Math.PI / 2);
+    for (let k = 0; k < 5; k++) put(L, boite(0.4, 0.7, 0.08), 0x8a5a2a, 2.8 + k * 0.6, 1.9, -2.42, 0, 0);  // feuilles qui sèchent sous l'auvent
+    put(L, boite(3.6, 0.1, 0.8), tH, 4, 2.7, -2.2, 0, 0.04); for (const dx of [-1.6, 1.6]) put(L, boite(0.12, 2.7, 0.12), BOIS, 4 + dx, 1.35, -1.85, 0, 0);
+    if (ind) cheminee(L, ex, 5.4, -4.4, 4.2, true);
+  } else if (culture === 'cafe') {
+    put(L, boite(4, 0.2, 2.8), 0xcfc6b0, 3.6, 0.35, -3, 0, 0.06);  // le glacis où sèchent les cerises
+    for (let k = 0; k < 6; k++) put(L, boite(1.1, 0.06, 0.8), k % 2 ? 0x7a4a2a : 0xa0402a, 2.2 + (k % 3) * 1.3, 0.48, -3.6 + (k / 3 | 0) * 1.2, 0, 0);
+    hangar(L, 4.4, -5.2, 2.6, 1.6, 1.8, tH);
+    if (ind) cheminee(L, ex, 5.4, -5.4, 4, true);
+  } else if (culture === 'coton' || culture === 'indigo') {
+    edifice(L, E, 3, 2.2, 2.2, 4, -4.4, { mur: ind ? 0xb7634a : 0x9a7a52, toit: tH });
+    if (culture === 'coton') for (const [x, z, y] of [[2.6, -2.6, 0.4], [3.5, -2.5, 0.4], [3.05, -2.6, 1.1]]) put(L, boite(0.8, 0.7, 0.7), 0xf2efe6, x, y, z, 0.1, 0.06);
+    else for (let k = 0; k < 3; k++) { put(L, boite(1.3, 0.6 + k * 0.25, 1.3), PIERRE, 2.4 + k * 1.4, (0.6 + k * 0.25) / 2, -2.2, 0, 0.08); put(L, boite(1.1, 0.06, 1.1), 0x2a3a8a, 2.4 + k * 1.4, 0.62 + k * 0.25, -2.2, 0, 0); }  // les cuves d'indigo
+    if (ind) cheminee(L, ex, 5.2, -5.2, 4.6, true);
+  } else if (the) {
+    hangar(L, 4, -4, 3.6, 2, 2, tH); for (let k = 0; k < 3; k++) put(L, boite(3, 0.08, 1.4), 0x8aa04a, 4, 0.6 + k * 0.45, -4, 0, 0.02);  // claies où flétrissent les feuilles
+    if (ind) { edifice(L, E, 2.4, 2.4, 1.8, 1, -6, { mur: 0xb7634a, toit: t }); cheminee(L, ex, 2, -6.4, 5, true); }
+  } else {  // épices : nattes où sèchent les grains au soleil, petite case
+    for (let k = 0; k < 4; k++) put(L, boite(1.4, 0.06, 1.1), k % 2 ? 0x2f2a26 : 0xb8322a, 2.4 + (k % 2) * 1.6, 0.3, -2.6 - (k >> 1) * 1.4, 0.1, 0);
+    hangar(L, 4.6, -5, 2.4, 1.8, 1.8, tH);
   }
 }
 
@@ -765,6 +869,203 @@ const BATR = {
     for (const [x, z] of [[-2.4, 2.6], [-1.4, 3.2]]) put(L, cyl(0.5, 0.6, 0.6, 7), 0xb98a55, x, 0.3, z, 0, 0.1);
     caisse(L, 0.2, 0.6); mat(L, ex, -0.6, 1, 6);
   },
+  // ---- l'empire (SPEC-EMPIRE) ; ce qui bouge (bordages, balancier, cloche, faisceau, manège) est dans animations.js, aux points de PIECES_EMPIRE
+  // chantier naval : cale de bois qui descend vers l'eau (+x), carcasse d'un navire sur ses tins, échafaudage, grue, bois de construction ;
+  // à l'ère industrielle, cale de pierre, membrures de fer, grue de fer et atelier de brique dont la machine fume
+  chantier_naval(L, ex, E) {
+    solQ(L, 0xc9b98e);
+    const ind = EPOQUE === 'industrie', C = PIECES_EMPIRE.coque, haut = x => 1.3 - (x + 6.5) * 2.2 / 17;
+    const cale = boite(17.2, 0.35, 4.6); cale.rotateZ(-Math.atan2(2.2, 17)); put(L, cale, ind ? 0x9a948a : 0x8b5a2b, 2, haut(2) - 0.17, C.z, 0, 0.1);
+    for (let x = -6; x <= 9.6; x += 2.2) for (const dz of [-2.1, 2.1]) put(L, boite(0.3, 3, 0.3), ind ? PIERRE : BOIS, x, haut(x) - 1.6, C.z + dz, 0, 0);
+    for (let x = C.x - C.lg / 2 + 0.5; x < C.x + C.lg / 2; x += 1.4) put(L, boite(0.7, C.y - haut(x), 1), 0x6b4a2b, x, (C.y + haut(x)) / 2, C.z, 0, 0.05);  // les tins
+    // la carcasse : quille, membrures qui s'affinent aux bouts, étrave et étambot
+    const memb = ind ? 0x4a4f55 : 0xa0703f;
+    put(L, boite(C.lg, 0.35, 0.4), memb, C.x, C.y + 0.17, C.z, 0, 0.06);
+    for (let i = 0; i <= 8; i++) {
+      const u = i / 8 - 0.5, x = C.x + u * (C.lg - 0.6), r = C.lr / 2 * (1 - (u * 2) ** 4 * 0.5), hh = C.h * (1 + Math.abs(u) * 0.3);
+      for (const s of [-1, 1]) put(L, boite(0.2, hh, 0.2).rotateX(s * 0.3), memb, x, C.y + hh / 2, C.z + s * r * 0.78, 0, 0.04);  // évasées vers le haut
+      put(L, boite(0.2, 0.2, r * 1.2), memb, x, C.y + 0.35, C.z, 0, 0.04);
+    }
+    put(L, boite(0.35, C.h * 1.6, 0.3).rotateZ(-0.35), memb, C.x + C.lg / 2 + 0.4, C.y + C.h * 0.75, C.z, 0, 0.05);
+    put(L, boite(0.35, C.h * 1.4, 0.3), memb, C.x - C.lg / 2 - 0.1, C.y + C.h * 0.7, C.z, 0, 0.05);
+    // l'échafaudage des charpentiers, du côté qu'on voit
+    const ze = C.z + C.lr / 2 + 0.75, he = PIECES_EMPIRE.echafaud;
+    for (const x of [C.x - 3.2, C.x, C.x + 3.2]) put(L, boite(0.18, he, 0.18), BOIS, x, he / 2, ze + 0.3, 0, 0);
+    put(L, boite(7, 0.12, 0.9), 0xc9a06a, C.x, he, ze, 0, 0.04);
+    put(L, boite(0.6, 3.2, 0.1).rotateX(-0.3), BOIS, C.x + 2.2, 1.6, ze + 1.2, 0, 0);  // échelle
+    // l'atelier au fond, la grue, le bois de construction
+    if (ind) { edifice(L, E, 4, 2.6 * E.h, 2.6, -1.5, -5.2, { mur: 0xb7634a, toit: ARDOISE }); cheminee(L, ex, 0.2, -5.6, 2.6 * E.h + 3.4, true); }
+    else edifice(L, E, 4, 2.4 * E.h, 2.6, -1.5, -5.2, EPOQUE === 'empire' ? { mur: PIERRE, toit: ARDOISE } : {});
+    const g = ind ? 0x3a3f44 : BOIS;
+    put(L, boite(0.4, 8.6, 0.4), g, 2.6, 4.3, -3.6, 0, 0.1);
+    const fl = boite(0.25, 0.25, 4.6); fl.rotateX(0.35); put(L, fl, g, 2.6, 7.6, -1.6, 0, 0.06);
+    put(L, boite(0.05, 3, 0.05), 0x8a8f96, 2.6, 6.2, 0.4, 0, 0); put(L, boite(1.6, 0.25, 0.4), 0xc9a06a, 2.6, 4.6, 0.4, 0, 0.04);  // une planche qui monte
+    if (ind) for (const dx of [-0.5, 0.5]) put(L, boite(0.12, 8.4, 0.12).rotateZ(dx * 0.12), g, 2.6 + dx, 4.2, -3.6, 0, 0);
+    rondins(L, -5, 3.6, 5, 0.2);
+    for (let k = 0; k < 5; k++) put(L, boite(3.4, 0.2, 1.1), ind ? 0x5a6066 : 0xc9a06a, 0.8, 0.1 + k * 0.2, 4.4, 0.1, k ? 0 : 0.06);
+    if (EPOQUE !== 'ancien') mat(L, ex, -4.6, -2.8, 7);
+  },
+  // cale sèche : bassin de quai fermé vers l'eau (+x) par ses portes d'écluse, navire à sec sur ses tins et ses accores, grue, pompe ;
+  // bordé de bois en 1700, de pierre ensuite ; pompe à vapeur qui fume blanc à l'ère industrielle
+  cale_seche(L, ex, E) {
+    solQ(L, 0xc9c2b2);
+    const ind = EPOQUE === 'industrie', bord = EPOQUE === 'ancien' ? 0x8b5a2b : PIERRE, hb = 1.3, zc = -0.4;
+    put(L, boite(12.6, 0.1, 4.6), 0x8f8a80, 0.3, 0.3, zc, 0, 0);
+    for (const s of [-1, 1]) { put(L, boite(13, hb, 1.4), bord, 0.3, hb / 2, zc + s * 3, 0, 0.12); put(L, boite(12.4, hb * 0.5, 0.5), bord, 0.3, hb * 0.25, zc + s * 2.05, 0, 0.06); }
+    put(L, boite(1.4, hb, 7.4), bord, -6.3, hb / 2, zc, 0, 0.12);
+    for (const s of [-1, 1]) put(L, boite(0.3, hb + 0.3, 2.6), 0x6b4a2b, 7.1, (hb + 0.3) / 2, zc + s * 1.15, s * 0.45, 0.06);  // portes d'écluse en V
+    for (let x = -4.4; x <= 3.6; x += 1.6) put(L, boite(0.6, 0.55, 1), 0x6b4a2b, x, 0.6, zc, 0, 0.04);
+    navire(L, -0.6, 0.85, zc, 8.6, 2.6, 2.1);
+    for (const x of [-3.4, 0, 3]) for (const s of [-1, 1]) put(L, boite(0.14, 0.14, 1.3).rotateX(s * 0.5), BOIS, x, 1.75, zc + s * 1.85, 0, 0);  // accores
+    // la grue sur le quai, la pompe et sa citerne (le balancier : animations.js)
+    const g = ind ? 0x3a3f44 : BOIS;
+    put(L, boite(0.35, 6.4, 0.35), g, 3.4, hb + 3.2, 3.4, 0, 0.08); const fl = boite(0.22, 0.22, 3.6); fl.rotateX(-0.3); put(L, fl, g, 3.4, hb + 6, 1.8, 0, 0.05);
+    put(L, boite(0.05, 2.2, 0.05), 0x8a8f96, 3.4, hb + 4.6, 0.3, 0, 0);
+    const [px, py, pz] = PIECES_EMPIRE.pompe;
+    for (const dz of [-0.4, 0.4]) put(L, boite(0.22, py, 0.22), BOIS, px, py / 2, pz + dz, 0, 0.05);
+    put(L, cyl(0.6, 0.6, 1, 10), 0x7a6a5a, px + 1.3, 0.5, pz, 0, 0.08); put(L, boite(0.3, 0.3, 1.6), 0x5a5a5a, px + 1.3, 0.8, pz - 1.2, 0, 0);
+    if (ind) { edifice(L, E, 2.6, 2.4, 2, -2.4, 5.4, { mur: 0xb7634a, toit: ARDOISE }); cheminee(L, ex, -1.4, 5.8, 5.2, true); }
+    else maison(L, ex, -2.4, 5.4, 0, 0.8, E);
+    for (const [x, z] of [[5, 4.6], [5.8, 4.2]]) tonneau(L, x, z);
+    mat(L, ex, -6.3, -3.6, 7);
+  },
+  // école militaire : corps de logis à fronton au fond, deux ailes, cour sablée fermée d'un mur et d'une grille, mât, guérite ;
+  // colonnes et dôme dès les Lumières, dôme rond sous l'Empire, brique et clocheton à l'ère industrielle
+  ecole_militaire(L, ex, E) {
+    solQ(L, E.pave);
+    const ep = EPOQUE, ind = ep === 'industrie', m = ind ? 0xb7634a : ep === 'ancien' ? 0xe8dcc0 : 0xece4d0, t = ep === 'ancien' ? pick(E.toits) : ARDOISE, h = 2.6 * Math.min(E.h, 1.4), clair = 0xf3ecdc;
+    put(L, boite(7.2, 0.06, 6), 0xd8cfa8, 0, 0.27, -0.4, 0, 0);
+    edifice(L, E, 7.6, h, 3, 0, -5, { mur: m, toit: t });
+    for (const s of [-1, 1]) edifice(L, E, 2.4, h * 0.85, 6.4, s * 4.8, -0.6, { mur: m, toit: t, porte: false });
+    put(L, boite(3, h + 0.8, 3.4), ind ? m : clair, 0, (h + 0.8) / 2, -4.8, 0, 0.12);  // le pavillon central
+    put(L, boite(1, 1.6, 0.08), BOIS, 0, 0.8, -3.08, 0, 0);
+    toit(L, 3.4, 4, 1.2, ind ? t : clair, 0, h + 0.8, -4.5);  // son fronton
+    if (ep !== 'ancien' && !ind) colonnade(L, 4, -1.2, 0.8, -2.85, h + 0.8);
+    if (ep === 'lumieres') { put(L, boite(1.8, 1, 1.8), clair, 0, h + 2.6, -5.6, 0, 0.1); put(L, cone(1.5, 1.6, 4), ARDOISE, 0, h + 3.9, -5.6, Math.PI / 4, 0.1); }
+    if (ep === 'empire') { put(L, cyl(1.1, 1.1, 1, 12), clair, 0, h + 2.6, -5.6, 0, 0.1); dome(L, 1.2, 0x7a9a9a, 0, h + 3.1, -5.6); put(L, sphere(0.2, 0), 0xffc94d, 0, h + 4.4, -5.6, 0, 0); }
+    if (ind) { put(L, boite(1.2, 1.6, 1.2), m, 0, h + 2.6, -5.6, 0, 0.1); put(L, cyl(0.42, 0.42, 0.1, 12).rotateX(Math.PI / 2), 0xf7f3e6, 0, h + 2.6, -4.98, 0, 0); put(L, cone(1, 1.4, 4), ARDOISE, 0, h + 4.1, -5.6, Math.PI / 4, 0.1); }
+    // le mur et la grille d'entrée, la guérite aux couleurs du camp, le mât
+    for (const s of [-1, 1]) {
+      put(L, boite(4.4, 0.6, 0.4), ind ? m : PIERRE, s * 3.5, 0.3, 2.9, 0, 0.08);
+      put(L, boite(0.6, 2, 0.6), ind ? m : PIERRE, s * 1.3, 1, 2.9, 0, 0.08); put(L, sphere(0.35, 0), ind ? m : PIERRE, s * 1.3, 2.3, 2.9, 0, 0.05);
+      for (let k = 0; k < 4; k++) put(L, boite(0.06, 1, 0.06), 0x2b2b30, s * (1.65 + k * 0.9), 1.1, 2.9, 0, 0);
+    }
+    put(L, boite(0.9, 1.7, 0.9), 0xe9e2d0, 2.2, 0.85, 3.9); put(L, cone(0.8, 0.8, 4), ROYAUME, 2.2, 2.1, 3.9, Math.PI / 4, 0.12);
+    mat(L, ex, -2.9, -2.7, 7.5);
+    for (const [x, y, z] of [[3.1, 0.45, -2.8], [3.4, 0.45, -2.8], [3.25, 0.45, -2.5], [3.25, 0.7, -2.68]]) put(L, sphere(0.16, 0), 0x2b2b2b, x, y, z, 0, 0);
+  },
+  // université : collège au fond et sa tourelle d'horloge, bibliothèque à hautes fenêtres à droite, cloître à arcades autour d'un jardin et de son puits
+  universite(L, ex, E) {
+    solQ(L, E.pave);
+    const ep = EPOQUE, ind = ep === 'industrie', m = ind ? 0xb7634a : ep === 'ancien' ? 0xd8cfb8 : 0xece6d8, t = ep === 'ancien' ? 0xa8553a : ep === 'lumieres' ? pick(E.toits) : ARDOISE, h = 2.6 * Math.min(E.h, 1.4);
+    edifice(L, E, 7.6, h, 2.8, -0.6, -5, { mur: m, toit: t });
+    put(L, boite(1.4, 3, 1.4), m, -0.6, h + 1.2, -5, 0, 0.12);  // la tourelle et son horloge
+    put(L, cyl(0.48, 0.48, 0.1, 12).rotateX(Math.PI / 2), 0xf7f3e6, -0.6, h + 1.9, -4.27, 0, 0); put(L, boite(0.06, 0.4, 0.04), 0x1f1f1f, -0.6, h + 2, -4.2, 0, 0); put(L, boite(0.3, 0.06, 0.04), 0x1f1f1f, -0.48, h + 1.9, -4.2, 0, 0);
+    if (ep === 'ancien' || ind) put(L, cone(1.15, ind ? 3 : 2.2, 4), ARDOISE, -0.6, h + 2.7 + (ind ? 1.5 : 1.1), -5, Math.PI / 4, 0.1);
+    else { dome(L, 0.85, ep === 'empire' ? 0x7a9a9a : ARDOISE, -0.6, h + 2.7, -5); put(L, boite(0.3, 0.6, 0.3), 0xf2efe6, -0.6, h + 3.8, -5, 0, 0.04); }
+    // la bibliothèque : hautes fenêtres sur les longs côtés ; salle de lecture sous coupole dès l'Empire
+    const hb = h * 1.15;
+    edifice(L, E, 2.8, hb, 6.4, 4.6, 0.2, { mur: m, toit: t });
+    for (const s of [-1, 1]) for (let k = 0; k < 4; k++) put(L, boite(0.08, hb * 0.6, 0.6), VITRE, 4.6 + s * 1.43, hb * 0.5, -2.1 + k * 1.5, 0, 0);
+    if (ep === 'empire' || ind) { put(L, cyl(1.1, 1.1, 0.9, 12), m, 4.6, hb + 1.1, 0.2, 0, 0.1); dome(L, 1.15, ind ? 0xc9d2d8 : 0x7a9a9a, 4.6, hb + 1.55, 0.2); }
+    // le cloître : galeries à colonnes et appentis sur deux côtés du jardin
+    const herbe = SAISON === 0 ? (NEIGE ? 0xeef2f6 : 0x9aa07a) : SAISON === 3 ? 0xb8b05a : 0x8cc45a;
+    put(L, boite(5.4, 0.08, 5.4), herbe, -1.4, 0.29, 0.4, 0, 0);
+    for (const k of [-1, 1]) put(L, boite(k < 0 ? 5.4 : 0.5, 0.1, k < 0 ? 0.5 : 5.4), 0xd8cfa8, -1.4, 0.32, 0.4, 0, 0);
+    put(L, boite(0.3, 2.1, 6.6), m, -5.4, 1.05, 0.1, 0, 0.08);
+    for (let z = -2.8; z <= 3.2; z += 1.2) put(L, cyl(0.16, 0.16, 1.9, 8), 0xf2efe6, -4.15, 0.95, z, 0, 0.06);
+    const a1 = boite(1.7, 0.14, 6.8); a1.rotateZ(-0.32); put(L, a1, t, -4.7, 2.15, 0.1, 0, 0.06);
+    for (let x = -3.4; x <= 2.6; x += 1.2) put(L, cyl(0.16, 0.16, 1.9, 8), 0xf2efe6, x, 0.95, 3.35, 0, 0.06);
+    const a2 = boite(6.8, 0.14, 1.5); a2.rotateX(-0.32); put(L, a2, t, -0.4, 2.15, 3.75, 0, 0.06);
+    puits(L, -1.4, 0.4, t); arbre(L, -3.2, -1.6, 0.7); arbre(L, 0.6, 2, 0.6);
+  },
+  // séminaire : chapelle et son clocher-mur ouvert (la cloche : animations.js), bâtiment conventuel, jardin clos de murs, potager et calvaire
+  seminaire(L, ex, E) {
+    solQ(L, HERBE);
+    const ep = EPOQUE, m = { ancien: 0xd8cfb8, lumieres: 0xefe3c6, empire: 0xf3ecdc, industrie: 0xb7634a }[ep], t = ep === 'ancien' ? 0x8a5a44 : ep === 'lumieres' ? 0xa8553a : ARDOISE, h = 3.4, [cx, cy, cz] = PIECES_EMPIRE.cloche;
+    put(L, boite(2.8, h, 5.4), m, cx, h / 2, cz - 2.7); toit(L, 3.2, 5.6, 1.6, t, cx, h, cz - 2.7);
+    put(L, boite(1, 1.6, 0.08), BOIS, cx, 0.8, cz + 0.03, 0, 0); put(L, cyl(0.5, 0.5, 0.08, 12).rotateX(Math.PI / 2), 0x6ab0e8, cx, 2.5, cz + 0.04, 0, 0);
+    for (const k of [-1, 0, 1]) put(L, boite(0.08, 1.2, 0.5), 0x6ab0e8, cx + 1.42, 2, cz - 2.7 + k * 1.5, 0, 0);
+    if (ep === 'ancien') for (const s of [-1, 1]) put(L, boite(0.5, h * 0.7, 0.6), m, cx + s * 1.5, h * 0.35, cz - 2.7, 0, 0.06);  // contreforts
+    if (ep === 'empire') { colonnade(L, 2, cx - 0.7, 1.4, cz + 0.6, 2.2); put(L, boite(2, 0.25, 1.2), m, cx, 2.3, cz + 0.4, 0, 0.06); toit(L, 2.2, 1.2, 0.6, m, cx, 2.42, cz + 0.4); }  // portique à fronton
+    if (ep === 'industrie') for (let k = 0; k < 2; k++) put(L, cone(0.25, 1, 4), ARDOISE, cx + (k ? 1.3 : -1.3), h + 0.5, cz - 0.1, Math.PI / 4, 0.05);  // pinacles néogothiques
+    // le clocher-mur au-dessus du pignon : socle, deux piles, linteau, petit toit
+    put(L, boite(2.2, 0.9, 0.5), m, cx, h + 1.2, cz - 0.2, 0, 0.08);
+    for (const s of [-1, 1]) put(L, boite(0.4, cy - h - 1.55, 0.5), m, cx + s * 0.85, (cy + h + 1.65) / 2, cz - 0.2, 0, 0.06);
+    put(L, boite(2.1, 0.3, 0.6), m, cx, cy + 0.2, cz - 0.2, 0, 0.06); toit(L, 0.9, 2.3, 0.5, t, cx, cy + 0.35, cz - 0.2, Math.PI / 2);
+    put(L, boite(0.12, 0.8, 0.12), 0x3a3a3a, cx, cy + 1.25, cz - 0.2, 0, 0); put(L, boite(0.5, 0.12, 0.12), 0x3a3a3a, cx, cy + 1.4, cz - 0.2, 0, 0);
+    edifice(L, E, 5.6, 2.6 * Math.min(E.h, 1.3), 2.6, 2.4, -4.8, { mur: m, toit: t });
+    // le jardin clos : murs, carrés de légumes, arbres fruitiers, calvaire au milieu
+    for (const [x, z, w, d] of [[3.2, -2.6, 5.6, 0.3], [6, 0.5, 0.3, 6.2], [0.4, 0.5, 0.3, 6.2], [1.5, 3.6, 2.5, 0.3], [5, 3.6, 2.3, 0.3]]) put(L, boite(w, 1, d), m, x, 0.5, z, 0, 0.06);
+    const potager = SAISON === 0 ? (NEIGE ? 0xeef2f6 : 0x8a6e4a) : SAISON === 3 ? 0xa8803f : 0x6fae3e;
+    for (const [x, z] of [[1.8, -1.2], [4.6, -1.2], [1.8, 2.2], [4.6, 2.2]]) { put(L, boite(2, 0.25, 1.8), 0x7a5a3a, x, 0.3, z, 0, 0.04); for (let k = -1; k <= 1; k++) put(L, boite(1.7, 0.2, 0.3), potager, x, 0.5, z + k * 0.55, 0, 0); }
+    put(L, boite(0.2, 2.2, 0.2), 0x6b5a4a, 3.2, 1.1, 0.5, 0, 0.04); put(L, boite(1, 0.2, 0.2), 0x6b5a4a, 3.2, 1.7, 0.5, 0, 0.04);
+    arbre(L, 1.4, 0.5, 0.6); arbre(L, 5.2, 0.5, 0.6);
+  },
+  // phare : tour sur son rocher, lanterne et coupole, maison du gardien ; pierre nue et feu de bois en 1700 (les flammes : animations.js),
+  // tour blanche coiffée de rouge aux Lumières, bandes blanches et rouges ensuite, galerie de fer à l'ère industrielle
+  phare(L, ex, E) {
+    solQ(L, 0xc9c08a);
+    const ep = EPOQUE, F = PIECES_EMPIRE.phare, H = F.h[ep], x = F.x, z = F.z, n = 5, r0 = 1.5, r1 = 1;
+    for (const [dx, dz, s] of [[0, 0, 2.6], [1.9, 1.6, 1.6], [-1.6, 1.5, 1.4], [1.6, -1.9, 1.5], [3.6, 0.2, 1.3], [-0.6, -2.2, 1.2]]) put(L, sphere(s, 0).scale(1, 0.55, 1), 0x8a8478, x + dx, 0.2, z + dz, rnd() * 3, 0.15);
+    for (let k = 0; k < n; k++) {
+      const col = ep === 'ancien' ? 0xbcb3a0 : ep === 'lumieres' ? (k === n - 1 ? 0xc0392b : 0xf4f0e6) : (k % 2 ? 0xc0392b : 0xf4f0e6);
+      put(L, cyl(r0 + (r1 - r0) * (k + 1) / n, r0 + (r1 - r0) * k / n, H / n, 12), col, x, F.base + H / n * (k + 0.5), z, 0, 0.1);
+    }
+    for (let k = 0; k < 3; k++) put(L, boite(0.3, 0.45, 0.06), VITRE, x, F.base + H * (0.25 + k * 0.25), z + 1.42 - k * 0.12, 0, 0);
+    const y = F.base + H, fer = ep === 'industrie' ? 0x3a3f44 : 0x4a4a4a;
+    put(L, cyl(r1 + 0.45, r1 + 0.45, 0.25, 12), ep === 'ancien' ? 0xbcb3a0 : fer, x, y + 0.12, z, 0, 0.08);
+    if (ep === 'ancien') { put(L, cyl(0.75, 0.45, 0.6, 8), 0x2b2b2b, x, y + 0.55, z, 0, 0.06); ex.fum.push([x, y + 1.6, z, 'fumee']); }  // le brasier
+    else {
+      for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; put(L, boite(0.07, 0.5, 0.07), fer, x + Math.cos(a) * (r1 + 0.4), y + 0.5, z + Math.sin(a) * (r1 + 0.4), 0, 0); }
+      put(L, cyl(0.72, 0.72, 1.3, 8), 0xffe9a0, x, y + 0.9, z, 0, 0.06);
+      put(L, cone(0.95, 0.9, 8), ep === 'lumieres' ? 0xc0392b : fer, x, y + 2, z, 0, 0.06); put(L, sphere(0.16, 0), fer, x, y + 2.5, z, 0, 0);
+    }
+    ex.feux.push([x, y + (ep === 'ancien' ? 1.1 : 0.9), z, ep !== 'ancien']);  // le feu (nuit.js) : halo de la lanterne, faisceaux après 1700
+    maison(L, ex, -3.2, -2.6, 0.4, 1, E);
+    for (let k = 0; k < 5; k++) put(L, boite(0.7, 0.08, 0.5), 0xb8b0a0, -1.6 + k * 0.6, 0.29, -1.2 + k * 0.3, 0.3, 0);
+    put(L, boite(2.8, 0.5, 1.1), 0x6b4a2b, -3.6, 0.5, 3.6, 0.4, 0.06); put(L, boite(2.3, 0.1, 0.8), 0xa87a4a, -3.6, 0.75, 3.6, 0.4, 0);  // barque tirée sur la grève
+  },
+  // douane : route qui passe la barrière ouverte (peinte aux couleurs du camp), guérite, bureau, entrepôt et ses marchandises ;
+  // maison à colombages en 1700, pavillon à fronton et colonnes aux Lumières et sous l'Empire, brique et réverbère à l'ère industrielle
+  douane(L, ex, E) {
+    solQ(L, 0xc9b98e);
+    const ep = EPOQUE, B = PIECES_EMPIRE.barriere, ind = ep === 'industrie';
+    put(L, boite(16, 0.06, 2.2), E.pave, 0, 0.27, B.z, 0, 0);
+    // la barrière tournante : poteau-pivot, fourche où le bras repose ouvert le long de la route, poteau d'appui en face, où il repose fermé ;
+    // le bras rayé aux couleurs du camp est une pièce mobile (brasBarriere : monde.js le fait pivoter, dans le plan du sol, lisible vue de haut)
+    const zp = B.z - 1.4;
+    put(L, boite(0.35, 1.4, 0.35), 0xf2efe6, B.x, 0.7, zp, 0, 0.06);
+    put(L, boite(0.18, 1.0, 0.18), 0xf2efe6, B.x + 3.4, 0.5, zp + 0.3, 0, 0.04);
+    put(L, boite(0.18, 1.0, 0.18), 0xf2efe6, B.x - 0.3, 0.5, B.z + 1.75, 0, 0.04);
+    ex.barr.push([B.x, 1.15, zp]);
+    put(L, boite(0.9, 1.8, 0.9), 0xf2efe6, B.x + 1.3, 0.9, zp - 0.6, 0, 0.08);
+    for (const dx of [-0.25, 0.25]) put(L, boite(0.15, 1.8, 0.92), ROYAUME, B.x + 1.3 + dx, 0.9, zp - 0.6, 0, 0);
+    put(L, cone(0.8, 0.8, 4), ROYAUME, B.x + 1.3, 2.2, zp - 0.6, Math.PI / 4, 0.1);
+    // le bureau
+    if (ep === 'ancien') maison(L, ex, -3, -0.2, 0, 1.2, E);
+    else if (ind) { edifice(L, E, 3.6, 2.6, 2.6, -3, -0.4, { mur: 0xb7634a, toit: ARDOISE }); reverbere(L, -0.9, 1.5); }
+    else {
+      const m = ep === 'empire' ? 0xe8e2d4 : 0xf1e4c4;
+      put(L, boite(3.2, 2.8, 3), m, -3, 1.4, -0.6, 0, 0.12); put(L, boite(3.6, 0.3, 3.4), m, -3, 2.95, -0.6, 0, 0.08);
+      toit(L, 3.6, 1.2, 0.9, m, -3, 3.1, 0.6); colonnade(L, 2, -3.7, 1.4, 1.2, 2.8);
+      put(L, boite(0.8, 1.5, 0.08), BOIS, -3, 0.75, 0.92, 0, 0); put(L, cone(1.6, 1, 4), ep === 'empire' ? ARDOISE : pick(E.toits), -3, 3.6, -1.2, Math.PI / 4, 0.1);
+    }
+    mat(L, ex, -5.3, 1.1, 6);
+    // l'entrepôt et les marchandises en attente
+    edifice(L, E, 4.6, 2.6 * Math.min(E.h, 1.3), 3, 2.6, -4.4, ind ? { mur: 0xb7634a, toit: ARDOISE, porte: false } : { porte: false });
+    put(L, boite(1.6, 1.9, 0.1), BOIS, 2.6, 0.95, -2.85, 0, 0);
+    for (const [x, z] of [[1.2, -1.6], [2, -1.4], [4.6, -2], [4.2, -1.2]]) caisse(L, x, z);
+    for (const [x, z] of [[5.4, 0.2], [6, 0.8]]) tonneau(L, x, z);
+    for (const [x, z] of [[-1.4, 1.2], [-0.8, 1.6]]) sac(L, x, z);
+  },
+  plantation_sucre(L, ex, E) { plantation(L, ex, E, 'sucre'); },
+  plantation_tabac(L, ex, E) { plantation(L, ex, E, 'tabac'); },
+  plantation_cafe(L, ex, E) { plantation(L, ex, E, 'cafe'); },
+  plantation_coton(L, ex, E) { plantation(L, ex, E, 'coton'); },
+  plantation_the(L, ex, E) { plantation(L, ex, E, 'the'); },
+  plantation_epices(L, ex, E) { plantation(L, ex, E, 'epices'); },
+  plantation_indigo(L, ex, E) { plantation(L, ex, E, 'indigo'); },
 };
 BATR.mine_fer = BATR.mine_charbon = BATR.mine_or = BATR.mine;
 
@@ -772,7 +1073,7 @@ BATR.mine_fer = BATR.mine_charbon = BATR.mine_or = BATR.mine;
 const graine = s => { let h = 7; for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h; };
 /** Assemble une variante en deux géométries fusionnées (pièces, contours) et la liste des pièces animées. */
 function assembler(cle, fn) {
-  const L = lot(), ex = { fum: [], ailes: [], drap: [] }, rel = REL = { fen: [], portes: [], toits: [], lant: [], lampes: [], tables: [], seaux: [], linge: null, braise: null };
+  const L = lot(), ex = { fum: [], ailes: [], drap: [], feux: [], barr: [] }, rel = REL = { fen: [], portes: [], toits: [], lant: [], lampes: [], tables: [], seaux: [], linge: null, braise: null };
   let i = 0; const g = graine(cle); rnd = () => hache(g, i++, 77); // même tirage pour une même variante
   try { fn(L, ex); } finally { REL = null; }
   // l'emprise au sol de chaque pièce qui dépasse du sol de la case : où une armée ne peut pas se tenir (monde.js : garnisons)
@@ -782,6 +1083,8 @@ function assembler(cle, fn) {
     ...ex.fum.map(a => (a[3] === true ? { type: 'fumee', noire: true, pos: a.slice(0, 3) } : a[3] === 'fumee' ? { type: 'fumee', noire: false, pos: a.slice(0, 3) } : { type: 'cheminee', pos: a.slice(0, 3) })),
     ...ex.ailes.map(pos => ({ type: 'ailes', pos })),
     ...ex.drap.map(pos => ({ type: 'drapeau', pos, couleur: ROYAUME })),
+    ...ex.feux.map(([x, y, z, faisceau]) => ({ type: 'phare', pos: [x, y, z], faisceau })),
+    ...ex.barr.map(pos => ({ type: 'barriere', pos, couleur: ROYAUME })),
   ];
   return { g: fusion(L.g), o: L.o.length ? fusion(L.o) : null, anim, boites, rel };
 }
@@ -810,7 +1113,8 @@ function noircir(L) {
     const c = g.attributes.color; for (let i = 0; i < c.count; i++) { const l = c.getX(i) * 0.3 + c.getY(i) * 0.59 + c.getZ(i) * 0.11; c.setXYZ(i, 0.07 + l * 0.12, 0.06 + l * 0.1, 0.055 + l * 0.09); }
   }
 }
-/** Le bâtiment posé au centre de sa case : { mesh: THREE.Group à l'échelle 0,1, anim: [{ type, pos (coordonnées locales), noire?, couleur? }],
+/** Le bâtiment posé au centre de sa case : { mesh: THREE.Group à l'échelle 0,1, anim: [{ type, pos (coordonnées locales), noire?, couleur?, faisceau? }]
+ *  (type : fumee, cheminee, ailes, drapeau, phare, barriere ; animerPose de monde.js les pose et les anime),
  *  boites: emprises au sol des pièces [x0, x1, z0, z1, hauteur] (coordonnées locales) }.
  *  ruine : la version incendiée, plus basse et noircie, sans drapeau ni fumée. */
 export function maillageBatiment({ cle, couleur = '#2f5fa8', epoque = 'ancien', saison = 2, neige = 0, niveau = 1, ruine = false }) {
@@ -820,7 +1124,7 @@ export function maillageBatiment({ cle, couleur = '#2f5fa8', epoque = 'ancien', 
     SAISON = saison; NEIGE = n; EPOQUE = ep; ROYAUME = couleur; CLE = cle; NIVEAU = Math.max(1, Math.min(5, niveau || 1));
     const E = EPOQUES[ep];
     (BATR[cle] || BATR.maison)(L, ex, ruine ? { ...E, h: E.h * 0.62, volets: false, colomb: false } : E);
-    if (ruine) { noircir(L); ex.fum.length = 0; ex.drap.length = 0; ex.ailes.length = 0; }
+    if (ruine) { noircir(L); ex.fum.length = 0; ex.drap.length = 0; ex.ailes.length = 0; ex.feux.length = 0; ex.barr.length = 0; }
     else if (QUARTIER.has(cle)) decorQuartier(L, E);
   });
   return { mesh: groupe(r), anim: r.anim.map(a => ({ ...a, pos: [...a.pos] })), boites: r.boites, rel: r.rel };
@@ -829,6 +1133,13 @@ export function maillageBatiment({ cle, couleur = '#2f5fa8', epoque = 'ancien', 
 export function piecesMarche(saison) { return { bache: groupe(enCache('#marche-baches', BACHES)), carreau: groupe(enCache('#marche-carreau|' + saison, L => CARREAU(L, saison))) }; }
 /** Une variante quelconque assemblée une fois (fn(L) en unités de web_power) : THREE.Group neuf sur les géométries partagées, à l'échelle 0,1. */
 export function maillageCache(cle, fn) { return groupe(enCache('#' + cle, (L, ex) => fn(L, ex))); }
+/** Le bras de la barrière de la douane (unités du modèle, pivot à l'origine, ouvert le long de +x ; rotation.y = −π/2 : fermé, le long de +z),
+ *  rayé aux couleurs du camp : THREE.Group à l'échelle 1, à poser dans le groupe du bâtiment. */
+export function brasBarriere(couleur) {
+  const g = maillageCache('barriere|' + couleur, L => { for (let k = 0; k < 5; k++) put(L, boite(0.7, 0.24, 0.24), k % 2 ? 0xf2efe6 : couleur, 0.35 + k * 0.7, 0, 0.3, 0, 0.04); put(L, boite(0.5, 0.3, 0.3), 0x3a3a3a, -0.3, 0, 0.3, 0, 0.04); });
+  g.scale.setScalar(1);
+  return g;
+}
 
 // ------------------------------------------------------------------ chantier : échafaudage de bois façon web_power
 const CHANTIER = assembler('chantier', L => {
@@ -867,9 +1178,10 @@ export function tete(L, P, x, y, z, couleurRoy) {
   else if (P.tete === 'kepi') { put(L, cyl(0.24, 0.28, 0.32, 8), couleurRoy, x, y + 0.12, z, 0, 0.05); put(L, boite(0.4, 0.04, 0.2), NOIR, x, y, z + 0.2, 0, 0); }
   else put(L, cone(0.55, 0.3, 3), NOIR, x, y + 0.1, z, Math.PI, 0.05); // tricorne
 }
-export function fantassin(L, P, x, z, roy, genre = 'ligne') {
+/** pas : l'écart des jambes en avant et en arrière (0 : au repos ; maillageTroupe en dessine deux, ±, pour la marche). */
+export function fantassin(L, P, x, z, roy, genre = 'ligne', pas = 0) {
   const habit = genre === 'chasseur' ? 0x2f4a32 : roy, pant = P.pantalon || BLANC;
-  for (const dx of [-0.16, 0.16]) put(L, boite(0.24, 0.9, 0.3), pant, x + dx, 0.45, z, 0, 0.05);
+  for (const dx of [-0.16, 0.16]) put(L, boite(0.24, 0.9, 0.3), pant, x + dx, 0.45, z + (dx < 0 ? pas : -pas), 0, 0.05);
   const long = P.habit === 'long' || P.habit === 'capote';
   put(L, boite(0.75, long ? 1.25 : 0.95, 0.5), P.habit === 'capote' && genre !== 'chasseur' ? 0x5a6a86 : habit, x, long ? 1.2 : 1.35, z, 0, 0.07);
   if (P.habit === 'capote' && genre !== 'chasseur') put(L, boite(0.78, 0.25, 0.52), roy, x, 1.75, z, 0, 0); // col et épaulettes à la couleur du royaume
@@ -881,13 +1193,13 @@ export function fantassin(L, P, x, z, roy, genre = 'ligne') {
   put(L, boite(0.09, 2.2, 0.09), BOIS, x + 0.42, 1.5, z + 0.18, 0, 0);
   if (P.baionnette) put(L, boite(0.04, 0.45, 0.04), ACIER, x + 0.42, 2.82, z + 0.18, 0, 0);
 }
-function cheval(L, x, z, robe = CHEVAL) {
+function cheval(L, x, z, robe = CHEVAL, pas = 0) {
   put(L, boite(0.7, 0.85, 1.9), robe, x, 1.35, z, 0, 0.07); put(L, boite(0.4, 0.9, 0.45), robe, x, 1.95, z + 0.95, 0, 0.05); put(L, boite(0.35, 0.35, 0.7), robe, x, 2.3, z + 1.25, 0, 0.05);
-  for (const [dx, dz] of [[-0.22, -0.7], [0.22, -0.7], [-0.22, 0.7], [0.22, 0.7]]) put(L, boite(0.16, 0.95, 0.16), 0x4a2c18, x + dx, 0.47, z + dz, 0, 0);
+  for (const [dx, dz] of [[-0.22, -0.7], [0.22, -0.7], [-0.22, 0.7], [0.22, 0.7]]) put(L, boite(0.16, 0.95, 0.16), 0x4a2c18, x + dx, 0.47, z + dz + (dx * dz > 0 ? pas : -pas), 0, 0);  // (au pas : les diagonales ensemble)
   put(L, boite(0.12, 0.6, 0.12), 0x2a1d14, x, 1.5, z - 1.05, 0, 0);
 }
-function cavalier(L, P, x, z, roy, genre) {
-  cheval(L, x, z, genre === 'hussard' ? 0x8a5a32 : CHEVAL);
+function cavalier(L, P, x, z, roy, genre, pas = 0) {
+  cheval(L, x, z, genre === 'hussard' ? 0x8a5a32 : CHEVAL, pas);
   const habit = genre === 'hussard' ? 0x3f6f9a : roy;
   put(L, boite(0.6, 0.8, 0.45), habit, x, 2.15, z - 0.1, 0, 0.06);
   put(L, sphere(0.25, 1), PEAU, x, 2.8, z - 0.1, 0, 0.05);
@@ -897,18 +1209,19 @@ function cavalier(L, P, x, z, roy, genre) {
   else tete(L, P, x, 3, z - 0.1, roy);
   if (genre !== 'lancier') put(L, boite(0.06, 0.06, 1.1), ACIER, x + 0.4, 2.3, z + 0.35, 0, 0);
 }
-export function canon(L, P, x, z) {
+/** attele : faux pour la pièce seule, sans avant-train ni attelage (maillageTroupe : parquée, ou tirée par ses chevaux). */
+export function canon(L, P, x, z, attele = true) {
   const gri = P.art === 'gribeauval';
   const fut = cyl(gri ? 0.2 : 0.24, gri ? 0.3 : 0.36, gri ? 2 : 2.9, 10); fut.rotateX(Math.PI / 2 - 0.12); put(L, fut, BRONZE, x, 1, z + (gri ? 0.3 : 0.5), 0, 0.06);
   const affut = gri ? 0x6b7a4a : 0x8a3a2a;
   put(L, boite(0.6, 0.35, 1.9), affut, x, 0.6, z - 0.35, 0, 0.05);
   for (const dx of [-0.58, 0.58]) { const r = cyl(gri ? 0.55 : 0.68, gri ? 0.55 : 0.68, 0.14, 12); r.rotateZ(Math.PI / 2); put(L, r, gri ? affut : 0x4a3420, x + dx, gri ? 0.55 : 0.68, z, 0, 0.05); }
-  if (gri) { // avant-train attelé
+  if (gri && attele) { // avant-train attelé
     put(L, boite(1.1, 0.5, 0.8), affut, x, 0.75, z - 2.1, 0, 0.05);
     for (const dx of [-0.6, 0.6]) { const r = cyl(0.45, 0.45, 0.12, 12); r.rotateZ(Math.PI / 2); put(L, r, affut, x + dx, 0.45, z - 2.1, 0, 0.05); }
     put(L, boite(0.08, 0.08, 1.4), BOIS, x, 0.7, z - 2.9, 0, 0);
     for (const dx of [-0.45, 0.45]) cheval(L, x + dx, z - 4.3);
-  } else for (let i = 0; i < 3; i++) put(L, sphere(0.16, 0), FER, x - 0.3 + i * 0.3, 0.16, z - 1.7, 0, 0);
+  } else if (!gri) for (let i = 0; i < 3; i++) put(L, sphere(0.16, 0), FER, x - 0.3 + i * 0.3, 0.16, z - 1.7, 0, 0);
 }
 /** La ligne (piquiers au centre au départ, grenadiers au bout ensuite), le drapeau et son porteur : le cœur de l'armée et de la garde. */
 function ligne(L, P, roy) {
@@ -963,3 +1276,106 @@ function drapeauArmee(grp, couleur, x, z) {
   m.position.set(x, 3.95, z); m.castShadow = true; grp.add(m); grp.userData.drapeau = m;
   return grp;
 }
+
+// ------------------------------------------------------------------ la troupe en campagne : un petit groupe de figurines d'après ce qu'elle compte
+// (web_conquete : une armée vue de près sur la carte de campagne ; maquette maquettes/web_engine/troupes.html)
+/** Combien de figurines de chaque arme pour une armée qui compte armes = { inf, leg, cav, art } (effectifs, ou parts) : le porte-drapeau,
+ *  un canon (et son servant) s'il y a de l'artillerie, un ou deux cavaliers, un ou deux tirailleurs, le reste en infanterie de ligne ;
+ *  10 figurines en tout (6 en qualité légère). Une armée sans infanterie de ligne se complète de son arme principale. */
+export function compoTroupe(armes = {}, leger = false) {
+  const [inf, leg, cav, art] = ['inf', 'leg', 'cav', 'art'].map(k => Math.max(0, +armes[k] || 0)), tot = inf + leg + cav + art || 1;
+  const c = { ligne: 0, art: art > 0 ? 1 : 0, cav: cav > 0 ? (!leger && cav / tot >= 0.25 ? 2 : 1) : 0, leg: leg > 0 ? (!leger && leg / tot >= 0.2 ? 2 : 1) : 0 };
+  const reste = (leger ? 6 : 10) - 1 - c.art * (leger ? 1 : 2) - c.cav - c.leg;
+  if (inf > 0 || !(leg + cav)) c.ligne = reste;
+  else if (leg >= cav) c.leg += reste; else c.cav = Math.min(4, c.cav + reste);
+  return c;
+}
+// une pièce dessinée autour de l'origine, tournée de ry et posée en (x, z)
+function tourne(L, dessin, x, z, ry) { const Q = lot(); dessin(Q); for (const g of [...Q.g, ...Q.o]) { g.rotateY(ry); g.translate(x, 0, z); } L.g.push(...Q.g); L.o.push(...Q.o); }
+const genreLigne = (P, i, n, rang) => P.piques && n > 2 && i % 3 === 1 ? 'piquier' : P.grenadiers && rang === 0 && i === n - 1 && n > 2 ? 'grenadier' : 'ligne';
+const genreCav = (P, i) => i === 1 && P.hussard ? 'hussard' : i === 1 && P.lanciers ? 'lancier' : P.cav;
+// le porte-drapeau et la hampe (le drapeau, qui flotte, est ajouté par maillageTroupe à la place notée dans ex.drap)
+function porteDrapeau(L, ex, P, roy, x, z, pas) { fantassin(L, P, x + 0.4, z, roy, 'ligne', pas); put(L, boite(0.14, 4.6, 0.14), 0x4a3420, x, 2.3, z, 0, 0.05); ex.drap.push([x, 3.95, z]); }
+/** Au repos : la ligne en petit carré, le drapeau derrière, les tirailleurs devant, la cavalerie sur le flanc gauche, le canon parqué sur
+ *  le flanc droit ; deux tentes et un feu derrière (sauf en qualité légère). */
+function troupeAuRepos(L, ex, P, roy, c, leger) {
+  const n = c.ligne, cols = n <= 3 ? n : n <= 6 ? 3 : 4, rangs = Math.ceil(n / Math.max(1, cols)), e = 1.15, z0 = 1.6, demi = Math.max(1, cols - 1) * e / 2;
+  for (let i = 0; i < n; i++) { const r = i / cols | 0, k = i % cols, m = Math.min(cols, n - r * cols); fantassin(L, P, (k - (m - 1) / 2) * e, z0 - r * e, roy, genreLigne(P, k, m, r)); }
+  const zd = z0 - rangs * e - 0.1;
+  porteDrapeau(L, ex, P, roy, -0.2, zd, 0);
+  for (let i = 0; i < c.leg; i++) fantassin(L, P, (i - (c.leg - 1) / 2) * 2.6 + (i % 2 ? 0.3 : -0.2), z0 + 2 + (i % 2) * 0.4, roy, 'chasseur');
+  for (let i = 0; i < c.cav; i++) cavalier(L, P, -demi - 2 - i * 1.35, 0.3 - (i % 2) * 0.5, roy, genreCav(P, i));
+  if (c.art) { canon(L, P, demi + 2.4, 0.8, false); if (!leger) fantassin(L, P, demi + 3.5, -0.6, roy); }
+  if (leger) return;
+  for (const x of [-1.5, 1.5]) prisme(L, 2.1, 2.3, 1.8, 0xeee6d2, x, 0, zd - 2.6, 0, 0.06);
+  for (const a of [0.4, 2]) put(L, boite(0.9, 0.16, 0.16), 0x5b3a1e, 0, 0.12, zd - 4.4, a, 0.03);
+  put(L, cone(0.32, 0.7, 5), 0xf08a2a, 0, 0.45, zd - 4.4, 0, 0);
+}
+/** En marche : une colonne courte, deux de front, face à +z : la cavalerie en tête, le drapeau, la ligne, les tirailleurs sur les flancs,
+ *  le canon en queue tiré par deux chevaux ; centrée sur l'origine. pas : le pas de cette image (±). */
+function troupeEnMarche(L, ex, P, roy, c, leger, pas) {
+  const Q = lot(), qx = { drap: [] };
+  let z = 0;
+  for (let i = 0; i < c.cav; i += 2) { const m = Math.min(2, c.cav - i); for (let j = 0; j < m; j++) cavalier(Q, P, m === 1 ? 0 : (j ? 0.7 : -0.7), z, roy, genreCav(P, i + j), pas); z -= 2.5; }
+  if (c.cav) z += 0.6;
+  const pied = [{ drapeau: true }, ...Array.from({ length: c.ligne }, (_, i) => ({ i }))], z1 = z;
+  pied.forEach((f, k) => {
+    const x = k % 2 ? 0.55 : -0.55, zz = z - (k >> 1) * 1.25;
+    if (f.drapeau) porteDrapeau(Q, qx, P, roy, x - 0.4, zz, pas);
+    else fantassin(Q, P, x, zz, roy, genreLigne(P, f.i, c.ligne + 1, 1), k % 2 ? -pas : pas);
+  });
+  z -= Math.ceil(pied.length / 2) * 1.25;
+  for (let i = 0; i < c.leg; i++) fantassin(Q, P, i % 2 ? 1.9 : -1.9, z1 - 0.4 - (i >> 1) * 1.6 - (i % 2) * 0.7, roy, 'chasseur', pas);
+  if (c.art) {
+    z -= 2.4;
+    for (const dx of [-0.45, 0.45]) cheval(Q, dx, z, CHEVAL, pas);
+    tourne(Q, R => canon(R, P, 0, 0, false), 0, z - 2.7, Math.PI);
+    if (!leger) fantassin(Q, P, 1.2, z - 2.2, roy, 'ligne', -pas);
+    z -= 4.6;
+  }
+  const dz = -z / 2 - 1.1;  // (le milieu de la colonne, de la tête des premiers chevaux à la bouche du canon, sur l'origine)
+  for (const g of [...Q.g, ...Q.o]) g.translate(0, 0, dz);
+  L.g.push(...Q.g); L.o.push(...Q.o);
+  for (const [x, y, zz] of qx.drap) ex.drap.push([x, y, zz + dz]);
+}
+const TROUPES = new Set();
+/** Une armée en campagne en petit groupe de figurines (face à +z local) : THREE.Group à l'échelle 0,1, ses géométries en cache par
+ *  couleur, palier, composition et allure. armes : ce que l'armée compte { inf, leg, cav, art } (effectifs ou parts : compoTroupe) ;
+ *  marche : en colonne de route (sinon au repos, en carré, au bivouac) ; leger : moins de figurines (par défaut, la qualité légère).
+ *  Le drapeau flotte et, quand userData.avance est vrai, la troupe marche au pas : animés tant que le groupe est dans la scène (retiré,
+ *  il ne l'est plus ; masqué, il ne coûte rien). userData.compo : le compte des figurines. À jeter par jeterTroupe. */
+export function maillageTroupe({ couleur = '#3b6fd1', palier = 0, armes = { inf: 1 }, marche = false, leger = qualite.niveau === 'leger' } = {}) {
+  const p = Math.max(0, Math.min(5, palier | 0)), P = PALIERS[p], c = compoTroupe(armes, leger);
+  const k = `troupe|${couleur}|${p}|${c.ligne},${c.leg},${c.cav},${c.art}|${marche ? 1 : 0}|${leger ? 1 : 0}`;
+  const dessin = pas => (L, ex) => marche ? troupeEnMarche(L, ex, P, couleur, c, leger, pas) : troupeAuRepos(L, ex, P, couleur, c, leger);
+  const r = enCache(k, dessin(0.22)), grp = groupe(r);
+  if (marche) {  // l'autre pas : mêmes figurines, jambes inversées, montrées en alternance
+    const r2 = enCache(k + '|b', dessin(-0.22)), b = [new THREE.Mesh(r2.g, MAT), ...(r2.o ? [new THREE.Mesh(r2.o, CONT)] : [])];
+    b[0].castShadow = b[0].receiveShadow = true;
+    grp.userData.pas = [[...grp.children], b];
+    for (const m of b) { m.visible = false; grp.add(m); }
+  }
+  const d = r.anim.find(a => a.type === 'drapeau').pos;
+  drapeauArmee(grp, couleur, d[0], d[2]).userData.drapeau.scale.setScalar(1.25);
+  grp.userData.drapeau.position.y = 4.6 - 0.55 * 1.25;
+  Object.assign(grp.userData, { troupe: true, compo: c, avance: false, phase: (TROUPES.size * 0.37) % 2 });
+  TROUPES.add(grp);
+  return grp;
+}
+/** Retire une troupe de la scène et libère ce qui lui est propre (son drapeau ; les figurines restent en cache). */
+export function jeterTroupe(grp) { if (!grp) return; grp.parent?.remove(grp); grp.userData.drapeau?.geometry.dispose(); TROUPES.delete(grp); }
+// le drapeau flotte (vu de face par la caméra du plateau, quel que soit le cap de la troupe), la troupe qui avance marche au pas
+chaqueImage((dt, t) => {
+  for (const g of TROUPES) {
+    if (!g.parent) { TROUPES.delete(g); continue; }
+    if (!g.visible) continue;
+    const u = g.userData, dr = u.drapeau, pos = dr.geometry.attributes.position, h = t + u.phase;
+    dr.rotation.y = 0.35 - g.rotation.y;
+    for (let k = 0; k < pos.count; k++) { const x = pos.getX(k) / 1.6; pos.setZ(k, Math.sin(h * 6 - x * 5) * x * 0.3); }
+    pos.needsUpdate = true;
+    if (!u.pas) continue;
+    const b = u.avance && (h * 3.2) % 2 >= 1, y = u.avance ? Math.abs(Math.sin(h * 3.2 * Math.PI)) * 0.25 : 0;
+    for (const m of u.pas[0]) { m.visible = !b; m.position.y = y; }
+    for (const m of u.pas[1]) { m.visible = b; m.position.y = y; }
+  }
+});

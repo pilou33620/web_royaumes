@@ -43,12 +43,11 @@ async function apercu() {
   const n = ++demande, c = await api.apercu(lireOptions());
   if (n !== demande || !c || c.ok === false) return;
   J.carte = c;
-  plateau.construire(c);
+  const ex = { cases: { proprio: new Array(c.l * c.h).fill(-1), arbres: c.arbres, foret: c.foret, bois: [] }, batiments: [], royaumes: [], saison: 2, meteo: { neige_sol: 0 } };
+  plateau.construire(c, ex); // avec son état : le décor n'est bâti qu'une fois
   effacerRoutes();
   toutEffacer();
   majBrouillard(null); majMarine(null); majEspions(null);
-  const ex = { cases: { proprio: new Array(c.l * c.h).fill(-1), arbres: c.arbres, foret: c.foret, bois: [] }, batiments: [], royaumes: [], saison: 2, meteo: { neige_sol: 0 } };
-  plateau.majEtat(ex);
   plateau.majSaison(2, 0);
   cadrer(c);
   cam.cible = Math.min(95, Math.max(cam.l, cam.h)); // l'aperçu montre toute la carte : la forme se reconnaît d'un coup d'œil
@@ -65,11 +64,11 @@ function accueil(montrer) {
 }
 
 // ------------------------------------------------------------------ partie
-async function chargerCarte() {
+async function chargerCarte(etat) {
   const c = await api.carte();
   J.carte = c;
   J.versionCarte = c.version;
-  plateau.construire(c);
+  plateau.construire(c, etat); // avec l'état : le majEtat() d'appliquer() ne rebâtit pas le décor
   effacerRoutes();
   cadrer(c);
 }
@@ -91,9 +90,9 @@ async function lancer() {
   $('#chargement').classList.remove('cache');
   $('#chargement-texte').textContent = 'Le royaume s\'éveille…';
   toutEffacer();
-  await chargerCarte();
   const etat = await api.etat();
   if (!etat || etat.ok === false) { ui.annonce('Aucune partie en cours', 'guerre'); return; }
+  await chargerCarte(etat);
   accueil(false);
   appliquer(etat);
   const cap = etat.villes.find(v => v.proprio === 0 && v.capitale) || etat.villes.find(v => v.proprio === 0);
@@ -131,7 +130,7 @@ async function finTour() {
     if (!r || !r.ok) { ui.annonce('❌ ' + (r?.msg || 'Erreur du serveur'), 'guerre'); return; }
     jouerMoisBrouillard(r.rapport); jouerMoisMarine(r.rapport, r.etat); jouerMoisEspions(r.rapport, r.etat);
     await jouerMois(r.rapport, r.etat);
-    if (r.etat.version_carte !== J.versionCarte) await chargerCarte();
+    if (r.etat.version_carte !== J.versionCarte) await chargerCarte(r.etat);
     appliquer(r.etat, r.rapport);
     for (const c of r.rapport.termines || []) { const p = posCase(c); effet(p.x, plateau.dessus(c) + 0.8, p.z, '🔨', 1400); }
     for (const ev of r.rapport.evenements.slice(0, 3)) ui.annonce(ev.texte, ev.genre);

@@ -5,13 +5,56 @@
 // le port, voiles serrées, ligne de bouées) et commerce (la flûte fait la navette depuis le quai).
 // Chaque variante de navire est assemblée une fois (géométries fusionnées en cache) ; une flotte garde ses maillages
 // tant que sa composition, son époque, sa couleur et son allure ne changent pas.
-import { THREE, scene, posCase, chaqueImage, hache, voisins } from './scene.js';
+//
+// Commerce et haute mer (champs facultatifs de l'état, lus par majMarine ; une case est un indice de case du moteur) :
+//  - etat.comptoirs = [{ id, case, denree, navires: [{ proprio }], dispute? }] : comptoir en mer (ponton, caisses de la denrée,
+//    bouée et pavillon, ancre) ; les marchands mouillés autour (3 au plus) et leurs chaloupes. Libre (pavillon blanc), occupé
+//    (pavillon du camp), disputé (dispute : true ou le camp qui le conteste ; pavillon qui alterne, coups de feu).
+//    denree : sucre, tabac, cafe, coton, the, epices, indigo, ivoire, fourrures.
+//  - etat.routes_mer, sinon etat.routes = [{ id, chemin: [cases], proprio, coupee }] : route commerciale (ruban pointillé animé
+//    aux couleurs du camp, flûte qui la parcourt) ; coupée : rouge, pointillés arrêtés, sans navire. (Les routes de terre de
+//    routes.js, des tableaux [case, case, niveau], sont ignorées.) Le ruban garde à peu près sa largeur à l'écran quand on
+//    s'éloigne (bornée) et prend un liseré sombre de loin.
+//  - etat.sorties = [{ case, nom, vers? }] : route vers un autre théâtre (balise et flèche d'horizon au bord de la mer, avec son nom) ;
+//    vers = [dx, dz] : de quel côté est ce théâtre (x vers la droite de la carte, z vers le bas), sinon le bord de carte le plus
+//    proche de la balise. Les flottes qui partent ou arrivent par cette balise suivent cette direction.
+//  - flottes[].ordre : 'corsaire' (pavillon noir, flamme rouge), 'route' (la flotte gagne une sortie, s'éloigne vers l'horizon et
+//    s'estompe ; elle reste cachée tant qu'elle a cet ordre), 'commerce' (comme commerce: true : la navette).
+//    Avec 'route' : flottes[].sortie = case de la balise à prendre ; sinon flottes[].vers = [dx, dz], la direction du théâtre de
+//    destination : la balise qui va le mieux de ce côté, et sans balise de ce côté, droit vers le bord de la fenêtre dans cette
+//    direction ; sans l'un ni l'autre, la balise la plus proche (comme avant).
+//    Types reconnus : flute, corvette, fregate, vaisseau, vapeur (ou vapeur_navire), fregate_helice, vaisseau_helice, cuirasse.
+// Rapport de jouerMoisMarine (champs facultatifs, en plus de mouvements et combats, eux-mêmes facultatifs) :
+//  - mouvements[] d'une flotte ({ flotte: true, armee: id, proprio, trajet: [cases] }) qui sort de la fenêtre ou y entre :
+//    sortie: true, ou une ou des cases négatives (hors fenêtre) à la fin du trajet : la flotte suit ses cases, va jusqu'au bord
+//    de la fenêtre (dans la direction de son dernier pas, ou sortie = [dx, dz]) puis au-delà en s'estompant, et reste cachée jusqu'au
+//    prochain majMarine (où elle n'est plus, d'ordinaire) ; entree: true, ou des cases négatives au début : elle paraît au bord en
+//    fondu (du côté d'où vient son premier pas, ou entree = [dx, dz] : le côté d'où elle vient) puis suit ses cases. Exemples :
+//    { flotte: true, armee: 7, proprio: 1, trajet: [412, 413, -1] } ; { flotte: true, armee: 8, proprio: 2, trajet: [-1, 96, 97] }.
+//  - arrivees = [{ flotte, case?, sortie?, vers? }] : la flotte (cherchée dans apres.flottes) surgit de l'horizon, par la sortie
+//    donnée (sinon celle qui va vers vers = [dx, dz], le côté d'où elle vient, sinon la plus proche), et gagne sa case (case, sinon
+//    celle de apres).
+//  - abordages = [{ flotte, case, proprio? }] : comme abordageCorsaire(flotte, case, { proprio }).
+//  - departs = [{ case, proprio, navires: { type: n }, sortie?, vers?, armee? }] : comme departFlotte(…) ; une flotte qui part vers
+//    un autre théâtre et que le jeu ne suit plus (absente de etat.flottes) : son départ se voit quand même.
+// Fonctions de mise en scène, pour la page :
+//  - departFlotte({ case, proprio?, navires?, sortie?, vers?, armee?, epoque? }) : la flotte part de sa case, gagne la balise (sortie,
+//    sinon celle qui va vers vers, sinon la plus proche ; sans balise de ce côté, droit vers le bord), s'éloigne et s'efface ; elle
+//    n'entre pas dans etat.flottes et survit à majMarine. armee : effectif embarqué (soldats sur le pont, étiquette). Rend la durée (ms).
+//  - abordageCorsaire(flotteId, caseMarchand, { proprio?, duree? }) : le corsaire fond sur le marchand de la case (une flotte
+//    d'un autre camp, sinon un marchand du comptoir, sinon une flûte de passage aux couleurs de proprio), coup de semonce,
+//    grappins et fusillade, puis le marchand hisse les couleurs du corsaire. Rend la durée de la scène (ms), 0 si rien.
+//  - sceneNavale({ case, camps: [{ proprio, navires: { type: n } }, …], phase, vent?, coules?, pris?, epoque? }) : bataille
+//    navale pilotée phase par phase ; phase 'approche' | 'bordees' | 'abordage' | 'fin' ; vent : indice du camp qui a le vent
+//    (flèche de vent sur l'eau) ; coules, pris : nombre de navires coulés, pris, par camp (dans l'ordre des camps, cumulés :
+//    on peut les augmenter à chaque phase). Rappeler avec les mêmes camps fait avancer la scène ; sceneNavale(null) l'efface.
+import { THREE, scene, camera, cam, posCase, chaqueImage, hache, voisins, geo, SQ3 } from './scene.js';
 import { MAT, CONT, lot, put, fusion, boite, cyl, sphere } from './toon.js';
 import { fantassin, tete, PALIERS, palierDe } from './modeles.js';
 import { solEn } from './plateau.js';
 import { bouffee } from './vie.js';
-import { etiquette, deplacer, balayer } from './etiquettes.js';
-import { MER, lisse, capX, capVers, versMonde, eau, ecart, cheminLisse, ecume, eclat, gerbe, feu, oublierFeu, drapeau, soldat } from './guerre_commun.js';
+import { etiquette, deplacer, balayer, echapper, effet } from './etiquettes.js';
+import { MER, lisse, capX, capVers, versMonde, eau, ecart, cheminLisse, ecume, eclat, gerbe, feu, oublierFeu, drapeau, matPav, soldat } from './guerre_commun.js';
 
 const ECH_NAV = 0.085, ECH_GENS = 0.045, PEAU = 0xf0c9a0;
 const groupe = new THREE.Group();
@@ -33,13 +76,16 @@ const TYPES = {
 };
 TYPES.fregateH = { ...TYPES.fregate, voiles: 2, cheminee: [-0.8, 2.8] };
 TYPES.vaisseauH = { ...TYPES.vaisseau, voiles: 2, cheminee: [-1.1, 3.1] };
+// cuirassé (après 1860) : coque grise basse, tourelles à l'avant et à l'arrière, une cheminée, deux mâts à voiles auriques
+TYPES.cuirasse = { L: 7.2, W: 1.75, H: 0.75, arriere: 0.8, coque: 0x4a4f57, mats: [[-1.7, 4.0], [1.3, 4.4]], voiles: 0, auriques: true, dunette: 0, gaillard: 0, bandes: [], cheminee: [-0.2, 2.5], tourelles: [2.15, -2.45] };
+const ALIAS = { vapeur_navire: 'vapeur', fregate_helice: 'fregateH', vaisseau_helice: 'vaisseauH' };
 /** Le modèle d'une unité du jeu à une époque : à l'ère industrielle, frégates et vaisseaux passent à l'hélice. */
 function modeleDe(unite, epoque) {
-  if (unite === 'vapeur_navire') return 'vapeur';
+  if (ALIAS[unite]) return ALIAS[unite];
   if (epoque === 'industrie' && (unite === 'fregate' || unite === 'vaisseau')) return unite + 'H';
   return TYPES[unite] ? unite : 'corvette';
 }
-const RANG = { vaisseau: 0, vapeur_navire: 1, fregate: 2, corvette: 3, flute: 4 };
+const RANG = { cuirasse: -1, vaisseau_helice: 0, vaisseau: 0, vapeur_navire: 1, vapeur: 1, fregate_helice: 2, fregate: 2, corvette: 3, flute: 4 };
 const TRANSPORT = new Set(['flute', 'vapeur']);
 
 function planCoque(Lg, W, arr) { // vue de dessus : arrière plat, flancs droits, étrave en pointe arrondie
@@ -67,7 +113,7 @@ function modeleNavire(type, epoque, roy, ferle, troupes, palier) {
   let r = cacheNav.get(cle);
   if (r) return r;
   const T = TYPES[type], E = LIVREE[epoque] || LIVREE.ancien, L = lot(), Lg = T.L, W = T.W, H = T.H, ep = 0.12, bois = 0x5b3a1e;
-  put(L, tranche(Lg, W, T.arriere, -0.55, H), E.coque, 0, 0, 0, 0, ep);
+  put(L, tranche(Lg, W, T.arriere, -0.55, H), T.coque ?? E.coque, 0, 0, 0, 0, ep);
   put(L, tranche(Lg, W, T.arriere, H - 0.02, H + 0.03, 0.93, 0.86), E.pont, 0, 0, 0, 0, 0);
   const ports = { d: [], g: [] };
   for (const yb of T.bandes) {
@@ -106,6 +152,12 @@ function modeleNavire(type, epoque, roy, ferle, troupes, palier) {
   }
   let fum = null;
   if (T.cheminee) { const [cx, ch] = T.cheminee; put(L, cyl(0.3, 0.34, ch, 10), 0x2b2b30, cx, H + ch / 2, 0, 0, 0.08); put(L, cyl(0.318, 0.318, 0.36, 10), roy, cx, H + ch - 0.5, 0, 0, 0); fum = [cx, H + ch + 0.1, 0]; }
+  for (const tx of T.tourelles || []) { // tourelle tournante et ses deux canons, vers l'avant ou l'arrière ; passerelle entre les deux
+    const s = Math.sign(tx);
+    put(L, cyl(0.62, 0.68, 0.5, 12), 0x5d636c, tx, H + 0.25, 0, 0, 0.08);
+    for (const z of [-0.18, 0.18]) put(L, cyl(0.08, 0.1, 1.0, 6).rotateZ(-s * Math.PI / 2), 0x2b2d31, tx + s * 0.9, H + 0.3, z, 0, 0.05);
+  }
+  if (T.tourelles) put(L, boite(1.1, 0.7, 1.0), 0x5d636c, 0.7, H + 0.35, 0, 0, 0.08);
   put(L, boite(0.07, 1.4, 0.07), bois, -Lg / 2 + 0.06, yP + 0.7, 0, 0, 0);
   const roues = [];
   if (T.roues) for (const s of [1, -1]) {
@@ -126,17 +178,29 @@ function modeleNavire(type, epoque, roy, ferle, troupes, palier) {
 // la roue à aubes, commune à tous les vapeurs
 const ROUE = (() => { const Lr = lot(); put(Lr, cyl(0.2, 0.2, 0.44, 8).rotateX(Math.PI / 2), 0x3a3a40, 0, 0, 0, 0, 0); for (let k = 0; k < 8; k++) { const b = boite(0.16, 0.42, 0.38); b.translate(0, 0.62, 0); b.rotateZ(k * Math.PI / 4); put(Lr, b, 0x6b4426, 0, 0, 0, 0, 0); } return fusion(Lr.g); })();
 
-/** Un navire posé : groupe (cap, roulis) et corps à l'échelle ; ses pavillons claquent, ses roues tournent. */
+const NOIR = 0x1c1a1a, ROUGE = 0xd42a1e;
+/** Un navire posé : groupe (cap, roulis) et corps à l'échelle ; ses pavillons claquent, ses roues tournent.
+ *  opts.corsaire : pavillon noir à la poupe et flamme rouge au grand mât (le liston garde les couleurs du camp). */
 function creerNavire(type, epoque, roy, opts, parent = groupe) {
   const m = modeleNavire(type, epoque, roy, opts.ferle, opts.troupes, opts.palier || 0);
   const g = new THREE.Group(), corps = new THREE.Group();
   g.rotation.order = 'YXZ'; corps.scale.setScalar(ECH_NAV); g.add(corps);
   const piece = new THREE.Mesh(m.g, MAT); piece.castShadow = piece.receiveShadow = true; corps.add(piece);
   corps.add(new THREE.Mesh(m.o, CONT));
-  for (const [x, y, z, w, h, ry] of m.drapeaux) drapeau(corps, roy, x, y, z, w, h, ry);
+  const pavs = m.drapeaux.map(([x, y, z, w, h, ry]) => drapeau(corps, roy, x, y, z, w, h, ry));
   const roues = m.roues.map(p => { const r = new THREE.Mesh(ROUE, MAT); r.position.set(...p); corps.add(r); return r; });
   parent.add(g);
-  return { g, corps, m, roues, ph: Math.random() * 6, sill: 0, fumT: Math.random() * 0.5 };
+  const n = { g, corps, m, roues, pavs, ph: Math.random() * 6, sill: 0, fumT: Math.random() * 0.5 };
+  if (opts.corsaire) hisser(n, NOIR, ROUGE);
+  return n;
+}
+/** Hisse d'autres couleurs (pavillon de poupe, flamme) : marchand pris, corsaire. */
+function hisser(n, poupe, flamme = poupe) { n.pavs[0].material = matPav(poupe); n.pavs[1].material = matPav(flamme); }
+/** Opacité d'un navire (1 : plein) : ses matériaux sont copiés le temps du fondu, puis rendus. */
+function estomper(n, a) {
+  if (a >= 1) { if (n.mats) { for (const [o, m] of n.mats) { o.material.dispose(); o.material = m; } n.mats = null; } return; }
+  if (!n.mats) { n.mats = new Map(); n.g.traverse(o => { if (o.material) { n.mats.set(o, o.material); o.material = o.material.clone(); o.material.transparent = true; } }); }
+  for (const [o] of n.mats) o.material.opacity = a;
 }
 /** Pose d'un navire : cap (proue vers +x), tangage et roulis de la houle, sillage quand il avance, fumée de sa cheminée. */
 function poser(n, x, z, cap, t, dt, { vitesse = 0, roulis = 0, tangage = 0, dy = 0, mouille = false } = {}) {
@@ -219,17 +283,17 @@ export function majMarine(etat) {
     const aQuaiBloque = !bloc && f.a_quai && villeBloquee(f.case);
     // une armée qui attend de débarquer reste à bord jusqu'à la fin du mois
     const troupes = !!f.armee || etat.armees.some(a => a.proprio === f.proprio && a.case === f.case);
-    const compo = composition(f, epoque), ferle = !!bloc || aQuaiBloque;
-    const cle = `${epoque}|${roy}|${compo.join(',')}|${troupes ? 1 : 0}|${ferle ? 1 : 0}|${palier}`;
+    const compo = composition(f, epoque), ferle = !!bloc || aQuaiBloque, corsaire = f.ordre === 'corsaire';
+    const cle = `${epoque}|${roy}|${compo.join(',')}|${troupes ? 1 : 0}|${ferle ? 1 : 0}|${palier}|${corsaire ? 1 : 0}`;
     let v = flottes.get(f.id);
     if (v?.anim && performance.now() > v.anim.t0 + v.anim.duree) v.anim = null;
     if (!v || v.cle !== cle) {
       if (v) v.navires.forEach(ote);
       const vieux = v;
-      v = { cle, proprio: f.proprio, navires: compo.map((ty, i) => creerNavire(ty, epoque, roy, { ferle, troupes: troupes && (TRANSPORT.has(ty) || i === 0), palier })), anim: vieux?.anim || null, cap: vieux?.cap, x: vieux?.x, z: vieux?.z };
+      v = { cle, proprio: f.proprio, navires: compo.map((ty, i) => creerNavire(ty, epoque, roy, { ferle, troupes: troupes && (TRANSPORT.has(ty) || i === 0), palier, corsaire })), anim: vieux?.anim || null, cap: vieux?.cap, x: vieux?.x, z: vieux?.z, horizon: vieux?.horizon, parti: vieux?.parti };
       flottes.set(f.id, v);
     }
-    v.case = f.case; v.ferle = ferle; v.couleur = roy; v.n = Object.values(f.navires || {}).reduce((s, n) => s + n, 0);
+    v.case = f.case; v.ferle = ferle; v.couleur = roy; v.corsaire = corsaire; v.n = Object.values(f.navires || {}).reduce((s, n) => s + n, 0);
     v.effectif = f.armee?.effectif || 0;
     // où mouiller, dans quel sens
     const p = posCase(f.case), k = parCase.get(f.case) || 0; parCase.set(f.case, k + 1);
@@ -241,10 +305,13 @@ export function majMarine(etat) {
     if (k) { const a = cap + Math.PI / 2; x += Math.cos(a) * 0.5 * (k % 2 ? 1 : -1) * Math.ceil(k / 2); z -= Math.sin(a) * 0.5 * (k % 2 ? 1 : -1) * Math.ceil(k / 2); }
     v.repos = { x, z, cap };
     v.bloc = bloc ? { centre: posCase(bloc.lieu), R: Math.hypot(p.x - posCase(bloc.lieu).x, p.z - posCase(bloc.lieu).z) } : null;
-    if (!v.anim) { v.x = x; v.z = z; v.cap = cap; }
+    if (!v.anim && !v.horizon) { v.x = x; v.z = z; v.cap = cap; }
+    // vers un autre théâtre : la flotte gagne l'horizon et s'estompe (une fois), puis reste cachée tant qu'elle a cet ordre
+    if (f.ordre === 'route' && !v.parti && !v.horizon) { const route = trajetHorizon(v.x ?? x, v.z ?? z, f.case, f.sortie, false, f.vers); v.horizon = { part: true, t0: performance.now(), duree: dureeHorizon(route), route }; }
+    if (f.ordre !== 'route' && (v.parti || v.horizon?.part || v.sortie)) { v.parti = v.sortie = false; v.horizon = null; v.navires.forEach(n => { estomper(n, 1); n.g.scale.setScalar(1); n.g.visible = true; }); }
     // commerce : la flûte (ou le vapeur) fait la navette entre le quai et le large
     const iNav = v.navires.findIndex(n => TRANSPORT.has(n.m.type));
-    v.navette = f.commerce && port && !ferle && iNav >= 0 ? (v.navette?.cle === `${f.case}|${port.case}` ? v.navette : routeCommerce(f.case, port.case, iNav)) : null;
+    v.navette = (f.commerce || f.ordre === 'commerce') && port && !ferle && iNav >= 0 ? (v.navette?.cle === `${f.case}|${port.case}` ? v.navette : routeCommerce(f.case, port.case, iNav)) : null;
   }
   for (const [id, v] of flottes) if (!vus.has(id)) { v.navires.forEach(ote); flottes.delete(id); }
   // embarquement : une de nos armées (vue au dernier état) est montée à bord
@@ -255,9 +322,18 @@ export function majMarine(etat) {
   }
   majBouees();
   etiquettes();
+  majComptoirs(etat, epoque);
+  majRoutesMer(etat, epoque);
+  majSorties(etat);
 }
 function etiquettes() {
-  for (const [id, v] of flottes) etiquette('f' + id, `<div class="arm" style="--c:${v.couleur}">⚓ ${v.n}${v.effectif ? ` · 🛡 ${v.effectif}` : ''}</div>`, v.x, 0.75, v.z, { dy: -6, loin: 75 });
+  for (const [id, v] of flottes) {
+    if (v.parti || v.sortie) continue;
+    const texte = `${v.corsaire ? '☠' : '⚓'} ${v.n}${v.effectif ? ` · 🛡 ${v.effectif}` : ''}`;
+    // (vers l'horizon ou depuis : plus grande, et lisible à tout zoom)
+    if (v.horizon) etiquette('f' + id, etiquetteHorizon(v.couleur, texte + (v.horizon.part ? ' ➜' : '')), v.x, 0.75, v.z, { dy: -6 });
+    else etiquette('f' + id, `<div class="arm" style="--c:${v.couleur}">${texte}</div>`, v.x, 0.75, v.z, { dy: -6, loin: 75 });
+  }
   balayer('f');
 }
 
@@ -318,31 +394,68 @@ function placesBlocus(v) {
 // ------------------------------------------------------------------ le mois joué : navigation, batailles, débarquements
 let mois = null; // { t0, combats: [...] }
 /** À appeler avec jouerMois de monde.js (mêmes rapport, état suivant et durée) : flottes en route, batailles navales, débarquements. */
-export function jouerMoisMarine(rapport, apres, duree = 2800) {
+export function jouerMoisMarine(rapport, apres = E, duree = 2800) {
   if (!E) return;
-  const etapes = Math.max(1, ...rapport.mouvements.map(m => m.trajet.length - 1), ...rapport.combats.map(c => c.etape || 1));
+  const mouvements = rapport.mouvements || [], combatsR = rapport.combats || [];
+  const etapes = Math.max(1, ...mouvements.map(m => m.trajet.length - 1), ...combatsR.map(c => c.etape || 1));
   const t0 = performance.now(), epoque = E.epoque?.cle || 'ancien';
-  for (const m of rapport.mouvements) {
+  // une flotte qui entre dans notre vue
+  const entrante = (id, proprio) => {
+    const f = apres.flottes?.find(x => x.id === id) || { id, proprio, navires: { corvette: 1 } };
+    const roy = couleurDe(f.proprio), corsaire = f.ordre === 'corsaire';
+    const v = { cle: '', proprio: f.proprio, couleur: roy, corsaire, n: Object.values(f.navires || {}).reduce((s, n) => s + n, 0) || 1, effectif: 0, navires: composition(f, epoque).map(ty => creerNavire(ty, epoque, roy, { corsaire })), repos: null, x: 0, z: 0, cap: 0 };
+    flottes.set(id, v);
+    return v;
+  };
+  for (const m of mouvements) {
     if (!m.flotte) continue;
-    let v = flottes.get(m.armee);
-    if (!v) { // une flotte qui entre dans notre vue
-      const f = apres.flottes?.find(x => x.id === m.armee) || { id: m.armee, proprio: m.proprio, navires: { corvette: 1 } };
-      const roy = couleurDe(m.proprio);
-      v = { cle: '', proprio: m.proprio, couleur: roy, n: 1, effectif: 0, navires: composition(f, epoque).map(ty => creerNavire(ty, epoque, roy, {})), repos: null, x: 0, z: 0, cap: 0 };
-      flottes.set(m.armee, v);
-    }
-    v.anim = { trajet: m.trajet, t0, duree: duree * (m.trajet.length - 1) / etapes };
+    const pts = pointsMouvement(m);
+    if (!pts) continue;
+    const v = flottes.get(m.armee) || entrante(m.armee, m.proprio);
+    v.anim = { ...pts, t0, duree: duree * Math.max(1, m.trajet.length - 1) / etapes };
+    if (v.sortie) { v.sortie = false; v.navires.forEach(n => { n.g.visible = true; }); } // (sortie au mois précédent, elle revient)
+    if (pts.entree) { v.cap = capX(pts.pts[1][0] - pts.pts[0][0], pts.pts[1][1] - pts.pts[0][1]); v.navires.forEach(n => estomper(n, 0)); }
     v.navette = null;
   }
+  // arrivées d'un autre théâtre : de l'horizon à la case
+  for (const a of rapport.arrivees || []) {
+    const f = apres.flottes?.find(x => x.id === a.flotte), c = a.case ?? f?.case;
+    if (c === undefined) continue;
+    const v = flottes.get(a.flotte) || entrante(a.flotte, f?.proprio ?? 0), p = posCase(c);
+    const route = trajetHorizon(p.x, p.z, c, a.sortie, true, a.vers);
+    v.horizon = { part: false, t0, duree: Math.max(dureeHorizon(route), duree * 1.6), route };
+    v.parti = false; v.anim = null; v.navette = null; v.repos = v.repos || { x: p.x, z: p.z, cap: v.horizon.route.en(1e9).cap };
+  }
+  for (const a of rapport.abordages || []) abordageCorsaire(a.flotte, a.case, { proprio: a.proprio });
+  for (const d of rapport.departs || []) departFlotte(d);
+  if (rapport.arrivees?.length) etiquettes();
   // débarquement : l'armée part de la case de la flotte (une case d'eau) vers la terre
-  for (const m of rapport.mouvements) if (!m.flotte && m.trajet.length > 1 && eau(m.trajet[0]) && !eau(m.trajet[1])) {
+  for (const m of mouvements) if (!m.flotte && m.trajet.length > 1 && eau(m.trajet[0]) && !eau(m.trajet[1])) {
     const v = [...flottes].find(([, x]) => x.case === m.trajet[0] && x.proprio === m.proprio);
     if (v) scenes.push(sceneChaloupes(v[0], m.trajet[1], true, duree));
   }
-  const combats = rapport.combats.filter(c => eau(c.case)).map(c => ({ ...c, t: t0 + duree * (c.etape || 1) / etapes - 150, fait: false }));
+  const combats = combatsR.filter(c => eau(c.case)).map(c => ({ ...c, t: t0 + duree * (c.etape || 1) / etapes - 150, fait: false }));
   const vivantes = new Set((apres.flottes || []).map(f => f.id));
   mois = { t0, combats, vivantes, visible: apres.visible || [] };
-  setTimeout(() => { for (const [, v] of flottes) v.anim = null; }, duree + 400);
+  setTimeout(() => { for (const [, v] of flottes) { if (v.anim?.entree) v.navires.forEach(n => estomper(n, 1)); v.anim = null; } }, duree + 400);
+}
+/** Le tracé d'un mouvement de flotte : { pts, cum (distances cumulées), long, sortie, entree } ; null s'il n'a aucune case dans la fenêtre.
+ *  Une flotte sort de la fenêtre (m.sortie, ou un trajet qui finit par des cases hors fenêtre, négatives) : elle va jusqu'au bord, puis au-delà
+ *  en s'estompant ; elle y entre (m.entree, ou un trajet qui commence hors fenêtre) : elle paraît au bord en fondu. La direction : m.sortie
+ *  ou m.entree = [dx, dz] (vers où elle sort, d'où elle vient), sinon celle de son premier ou dernier pas, sinon le bord le plus proche. */
+function pointsMouvement(m) {
+  const cases = m.trajet.filter(c => c >= 0);
+  if (!cases.length) return null;
+  const pts = cases.map(c => { const q = posCase(c); return [q.x, q.z]; }), n = pts.length;
+  const sortie = m.sortie || (m.trajet[m.trajet.length - 1] < 0 ? true : null), entree = m.entree || (m.trajet[0] < 0 ? true : null);
+  const dir = (o, a, b, c) => (Array.isArray(o) ? unite(o) : a && (a[0] !== b[0] || a[1] !== b[1]) ? unite([b[0] - a[0], b[1] - a[1]]) : versLarge(c));
+  /** Du point p au bord de la fenêtre dans la direction u (par pas d'au plus une case : la vitesse reste la même), puis au-delà. */
+  const versBord = (p, u) => { const b = bord(p[0], p[1], u[0], u[1]), l = Math.hypot(b[0] - p[0], b[1] - p[1]), k = Math.ceil(l / 1.7), q = []; for (let i = 1; i <= k; i++) q.push([p[0] + (b[0] - p[0]) * i / k, p[1] + (b[1] - p[1]) * i / k]); q.push([b[0] + u[0] * 1.4, b[1] + u[1] * 1.4]); return q; };
+  if (sortie) pts.push(...versBord(pts[n - 1], dir(sortie, pts[n - 2], pts[n - 1], cases[cases.length - 1])));
+  if (entree) pts.unshift(...versBord(pts[0], dir(entree, pts[1], pts[0], cases[0])).reverse());
+  if (pts.length < 2) pts.push([...pts[0]]);
+  const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return { pts, cum, long: cum[cum.length - 1], sortie: !!sortie, entree: !!entree };
 }
 
 // bataille navale : les deux camps se canonnent ; les flottes disparues brûlent, s'inclinent et coulent
@@ -365,15 +478,8 @@ function bataille(c) {
     const s = v.proprio === c.attaquant ? -0.34 : 0.34;
     v.combat = { dx: px * s, dz: pz * s, cap: capA, t0: now, t1: now + 7000 };
   }
-  const tirer = (n, cibles, decal) => {
-    if (!cibles.length) return;
-    const cible = cibles[Math.random() * cibles.length | 0];
-    const cap = n.g.rotation.y, versD = Math.sin(cap) * (cible.g.position.x - n.g.position.x) + Math.cos(cap) * (cible.g.position.z - n.g.position.z) > 0; // tribord (+z local) face à la cible ?
-    const ports = n.m.ports[versD ? 'd' : 'g'].length ? n.m.ports[versD ? 'd' : 'g'] : [[0, n.m.T.H * 0.7, (versD ? 1 : -1) * (n.m.T.W / 2 + 0.2)]];
-    for (let b = 0; b < 2; b++) ports.forEach((port, k) => tirs.push({ t: now + (decal + b * 1.6 + k * 0.07) * 1000, n, port, cible }));
-  };
-  camps.a.forEach((n, i) => tirer(n, camps.d, i * 0.4));
-  camps.d.forEach((n, i) => tirer(n, camps.a, 0.25 + i * 0.4));
+  camps.a.forEach((n, i) => bordee(n, camps.d, i * 0.4, now));
+  camps.d.forEach((n, i) => bordee(n, camps.a, 0.25 + i * 0.4, now));
   for (const id of perdants) {
     const v = flottes.get(id);
     flottes.delete(id);
@@ -384,6 +490,14 @@ function bataille(c) {
     });
   }
   etiquettes(); // l'étiquette de la flotte coulée s'en va
+}
+/** Un navire lâche ses bordées (salves de tous les sabords du flanc tourné vers la cible), à partir de decal secondes. */
+function bordee(n, cibles, decal, now, salves = 2) {
+  if (!cibles.length) return;
+  const cible = cibles[Math.random() * cibles.length | 0];
+  const cap = n.g.rotation.y, versD = Math.sin(cap) * (cible.g.position.x - n.g.position.x) + Math.cos(cap) * (cible.g.position.z - n.g.position.z) > 0; // tribord (+z local) face à la cible ?
+  const ports = n.m.ports[versD ? 'd' : 'g'].length ? n.m.ports[versD ? 'd' : 'g'] : [[0, n.m.T.H * 0.7, (versD ? 1 : -1) * (n.m.T.W / 2 + 0.2)]];
+  for (let b = 0; b < salves; b++) ports.forEach((port, k) => tirs.push({ t: now + (decal + b * 1.6 + k * 0.07) * 1000, n, port, cible }));
 }
 function majTirs(now) {
   for (let i = tirs.length - 1; i >= 0; i--) {
@@ -443,21 +557,456 @@ function sceneChaloupes(idFlotte, terre, debarque, duree = 2800) {
   };
 }
 
+// ------------------------------------------------------------------ vers un autre théâtre : sorties au bord de la mer, flottes qui gagnent l'horizon
+/** Vers le large : direction (unité) du bord de carte le plus proche d'une case. */
+function versLarge(c) {
+  const { c: col, r } = posCase(c), d = [col, geo.l - 1 - col, r, geo.h - 1 - r];
+  return [[-1, 0], [1, 0], [0, -1], [0, 1]][d.indexOf(Math.min(...d))];
+}
+const unite = ([x, z]) => { const l = Math.hypot(x, z) || 1; return [x / l, z / l]; };
+/** Vers le large par une sortie : sa direction (sorties[].vers = [dx, dz], donnée par le jeu), sinon le bord de carte le plus proche. */
+function dirSortie(s) { const o = (E.sorties || []).find(x => x.case === s); return Array.isArray(o?.vers) ? unite(o.vers) : versLarge(s); }
+/** La sortie à prendre depuis la case c : la plus proche ; avec vers (la direction du théâtre de destination), celle qui y mène le mieux,
+ *  aucune (undefined) si aucune ne va de ce côté. */
+function choisirSortie(c, vers) {
+  const l = (E.sorties || []).map(o => o.case);
+  if (!vers) return l.sort((a, b) => ecart(a, c) - ecart(b, c))[0];
+  const [ux, uz] = unite(vers), cos = s => { const [a, b] = dirSortie(s); return a * ux + b * uz; };
+  return l.filter(s => cos(s) > 0.3).sort((a, b) => cos(b) - ecart(b, c) * 0.02 - cos(a) + ecart(a, c) * 0.02)[0];
+}
+/** Le point où la demi-droite (x, z) + t (ux, uz) quitte la fenêtre bâtie. */
+function bord(x, z, ux, uz) {
+  const X = SQ3 * (geo.l - 0.5), Z = 1.5 * (geo.h - 1);
+  let t = Infinity;
+  if (ux > 1e-6) t = Math.min(t, (X - x) / ux); else if (ux < -1e-6) t = Math.min(t, -x / ux);
+  if (uz > 1e-6) t = Math.min(t, (Z - z) / uz); else if (uz < -1e-6) t = Math.min(t, -z / uz);
+  t = Number.isFinite(t) ? Math.max(0, t) : 0;
+  return [x + ux * t, z + uz * t];
+}
+/** Le trajet entre un point (x, z) de la case c et l'horizon, par la sortie donnée, sinon celle qui va vers vers ([dx, dz]), sinon la plus
+ *  proche ; sans sortie de ce côté, droit vers le bord de la fenêtre dans la direction vers ; arrive : dans l'autre sens. */
+function trajetHorizon(x, z, c, sortie, arrive = false, vers = null) {
+  const s = sortie ?? choisirSortie(c, vers), L = auLarge();
+  let pts;
+  if (s === undefined && Array.isArray(vers)) { const [ux, uz] = unite(vers), [bx, bz] = bord(x, z, ux, uz); pts = [[x, z], [bx + ux * 0.01, bz + uz * 0.01], [bx + ux * L, bz + uz * L]]; }
+  else { const p = s !== undefined ? posCase(s) : { x, z }, [ux, uz] = s !== undefined ? dirSortie(s) : versLarge(c); pts = [[x, z], [p.x + ux * 0.01, p.z + uz * 0.01], [p.x + ux * L, p.z + uz * L]]; }
+  return cheminLisse(arrive ? pts.reverse() : pts);
+}
+// Vers l'horizon et depuis : au-delà de la balise, la flotte parcourt une distance qui suit le zoom (la moitié de la demi-largeur vue,
+// cam.d, et 4,5 au moins), et ses navires grossissent de loin (jusqu'à ×3) pour rester visibles sur une grande carte ; à son
+// arrivée, ils reprennent leur taille. Durée : de 8 à 10 s ; fondu seulement sur le dernier (ou le premier) cinquième du trajet.
+const auLarge = () => Math.max(4.5, cam.d * 0.5);
+const grosseur = () => Math.min(3, Math.max(1, cam.d / 30));
+const dureeHorizon = route => Math.min(10000, Math.max(8000, route.long / 1.2 * 1000));
+/** Une file de navires sur un trajet d'horizon, à la fraction k du trajet ; part : en fondu sortant (sinon entrant). Rend le point de tête. */
+function poseHorizon(navires, route, k, part, t, dt) {
+  const p = route.en(k * route.long), a = part ? 1 - lisse(0.8, 1, k) : lisse(0, 0.2, k), co = Math.cos(p.cap), si = Math.sin(p.cap), file = FILE[Math.min(3, navires.length) - 1] || FILE[0];
+  const e = k >= 1 ? 1 : grosseur();
+  navires.forEach((n, i) => { if (n.pilote) return; const [ox, oz] = file[i] || [0, 0]; n.g.scale.setScalar(e); poser(n, p.x + (ox * co + oz * si) * e, p.z + (-ox * si + oz * co) * e, p.cap, t, dt, { vitesse: 0.3 }); estomper(n, a); });
+  return p;
+}
+const etiquetteHorizon = (roy, html) => `<div class="arm horizon" style="--c:${roy}">${html}</div>`;
+let nDeparts = 0;
+/** Le départ d'une flotte vers un autre théâtre, que le jeu ne suit plus (elle n'est pas dans etat.flottes) : elle part de sa case, gagne
+ *  la balise (sortie, sinon celle qui va vers vers = [dx, dz], sinon la plus proche ; sans balise de ce côté, droit vers le bord), s'éloigne
+ *  vers l'horizon et s'efface. navires : { type: nombre } ; armee : effectif embarqué (étiquette). Rend la durée de la scène (ms), 0 si rien. */
+export function departFlotte({ case: c, proprio = 0, navires = { corvette: 1 }, sortie, vers, armee = 0, epoque } = {}) {
+  if (!E || !(c >= 0)) return 0;
+  const ep = epoque || E.epoque?.cle || 'ancien', roy = couleurDe(proprio), p = posCase(c), id = 'md' + nDeparts++ + '|';
+  const liste = composition({ navires }, ep).map((ty, i) => creerNavire(ty, ep, roy, { troupes: !!armee && (TRANSPORT.has(ty) || i === 0), palier: palierRoy(proprio) }));
+  const route = trajetHorizon(p.x, p.z, c, sortie, false, vers), t0 = performance.now(), duree = dureeHorizon(route);
+  const nb = Object.values(navires).reduce((a, b) => a + b, 0) || 1;
+  etiquette(id, etiquetteHorizon(roy, `⚓ ${nb}${armee ? ` · 🛡 ${armee}` : ''} ➜`), p.x, 0.75, p.z, { dy: -6 });  // (lisible à tout zoom)
+  scenes.push({
+    maj(now, dt, t) {
+      const k = Math.min(1, (now - t0) / duree), q = poseHorizon(liste, route, k, true, t, dt);
+      deplacer(id, q.x, 0.75, q.z);
+      if (k < 1) return true;
+      for (const n of liste) { estomper(n, 1); ote(n); }
+      balayer(id); balayer(id); // (deux passes : la première ne fait que marquer)
+      return false;
+    },
+  });
+  return duree;
+}
+// une flèche de trois chevrons posés sur l'eau, qui s'allument tour à tour (sorties, vent de la bataille)
+const CHEVRON = (() => { const s = new THREE.Shape(); s.moveTo(-0.12, -0.17); s.lineTo(0.04, 0); s.lineTo(-0.12, 0.17); s.lineTo(-0.03, 0.17); s.lineTo(0.13, 0); s.lineTo(-0.03, -0.17); s.closePath(); return new THREE.ShapeGeometry(s).rotateX(-Math.PI / 2); })();
+function fleche(x, z, ux, uz, couleur = 0xffd34d) {
+  const g = new THREE.Group();
+  g.position.set(x, MER + 0.014, z); g.rotation.y = capX(ux, uz);
+  for (let k = 0; k < 3; k++) { const m = new THREE.Mesh(CHEVRON, new THREE.MeshBasicMaterial({ color: couleur, transparent: true, depthWrite: false })); m.position.x = k * 0.24; m.renderOrder = 2; g.add(m); }
+  groupe.add(g);
+  return g;
+}
+const animerFleche = (g, t) => g.children.forEach((m, k) => { m.material.opacity = 0.3 + 0.7 * Math.max(0, Math.sin(t * 3 - k * 0.9)); });
+const jeterFleche = g => { groupe.remove(g); g.children.forEach(m => m.material.dispose()); };
+// la balise d'horizon : bouée jaune et noire, perche et voyant (deux cônes)
+const BALISE = (() => {
+  const L = lot();
+  put(L, cyl(0.55, 0.7, 0.9, 10), 0xf2c230, 0, 0.1, 0, 0, 0.08); put(L, cyl(0.57, 0.6, 0.3, 10), NOIR, 0, 0.35, 0, 0, 0);
+  put(L, cyl(0.07, 0.07, 3.2, 6), 0x2b2d31, 0, 2.1, 0, 0, 0.06);
+  put(L, new THREE.ConeGeometry(0.4, 0.55, 8), NOIR, 0, 3.95, 0, 0, 0.06); put(L, new THREE.ConeGeometry(0.4, 0.55, 8).rotateX(Math.PI), NOIR, 0, 3.3, 0, 0, 0.06);
+  return { g: fusion(L.g), o: fusion(L.o) };
+})();
+let sorties = [], cleSorties = '';
+function majSorties(etat) {
+  const cle = JSON.stringify(etat.sorties || []);
+  if (cle !== cleSorties) {
+    cleSorties = cle;
+    for (const s of sorties) { groupe.remove(s.balise); jeterFleche(s.fleche); }
+    sorties = (etat.sorties || []).map(o => {
+      const p = posCase(o.case), [ux, uz] = dirSortie(o.case), balise = new THREE.Group();
+      balise.add(new THREE.Mesh(BALISE.g, MAT), new THREE.Mesh(BALISE.o, CONT)); balise.scale.setScalar(ECH_NAV);
+      balise.position.set(p.x - uz * 0.35, MER, p.z + ux * 0.35); groupe.add(balise);
+      return { ...o, x: p.x, z: p.z, balise, fleche: fleche(p.x + ux * 0.2, p.z + uz * 0.2, ux, uz), ph: Math.random() * 6 };
+    });
+  }
+  sorties.forEach((s, i) => { const [ux, uz] = dirSortie(s.case); etiquette('ms' + i, `<div class="arm" style="--c:#8a6514">⛵ ${echapper(s.nom || 'vers le large')} ➜</div>`, s.x - ux * 0.6, 0.42, s.z - uz * 0.6, { loin: 90 }); }); // (un peu en deçà du bord : lisible même caméra au bord)
+  balayer('ms');
+}
+
+// ------------------------------------------------------------------ comptoirs en mer : ponton, caisses de la denrée, bouée et pavillon, ancre ; marchands mouillés et chaloupes
+const DENREES = {
+  sucre: [0xf6f2e8, 'Sucre'], tabac: [0xc8953f, 'Tabac'], cafe: [0x4a2a18, 'Café'], coton: [0xc9d6e8, 'Coton'], the: [0x5c9a44, 'Thé'],
+  epices: [0xd8572a, 'Épices'], indigo: [0x3a3fa8, 'Indigo'], ivoire: [0xe6d8a8, 'Ivoire'], fourrures: [0x7a5034, 'Fourrures'],
+};
+const cacheCpt = new Map();
+/** Le ponton d'un comptoir (unités du navire) : planches, caisses aux couleurs de la denrée cerclées de bois, ancre posée contre le bord. */
+function modeleComptoir(denree) {
+  let r = cacheCpt.get(denree);
+  if (r) return r;
+  const L = lot(), col = (DENREES[denree] || [0xb08a5a])[0], bois = 0x7a5130, fer = 0x3a3c42;
+  put(L, boite(5.0, 0.45, 3.4), 0xb3a284, 0, 0, 0, 0, 0.1); // bois gris délavé : les caisses brunes (tabac, café, fourrures) s'en détachent
+  for (let x = -2.1; x <= 2.2; x += 0.7) put(L, boite(0.06, 0.03, 3.4), 0x7d6d55, x, 0.24, 0, 0, 0); // joints des planches
+  for (const [x, z] of [[-2.4, -1.6], [2.4, -1.6], [-2.4, 1.6], [2.4, 1.6]]) put(L, cyl(0.16, 0.16, 1.2, 6), bois, x, 0.3, z, 0, 0.06); // pieux d'amarrage
+  [[-1.3, -0.6, 0], [-0.4, -0.6, 0], [-1.3, 0.35, 0], [0.5, -0.6, 0], [-0.85, -0.1, 1], [0.05, -0.6, 1], [1.5, 0.7, 0]].forEach(([x, z, e], k) => {
+    const s = 0.8 - (k % 3) * 0.06;
+    put(L, boite(s, s, s), col, x, 0.23 + s / 2 + e * 0.8, z, k * 0.3, 0.07);
+    put(L, boite(s * 1.04, 0.1, s * 1.04), bois, x, 0.23 + s * 0.2 + e * 0.8, z, k * 0.3, 0); put(L, boite(s * 1.04, 0.1, s * 1.04), bois, x, 0.23 + s * 0.8 + e * 0.8, z, k * 0.3, 0);
+  });
+  // l'ancre, debout contre le bord avant : verge, jas, bras et anneau
+  const ax = 1.6, az = -1.25;
+  put(L, boite(0.18, 2.0, 0.18), fer, ax, 1.2, az, 0, 0.06); put(L, boite(0.14, 0.14, 1.3), bois, ax, 2.05, az, 0, 0.05);
+  for (const s of [1, -1]) { const b = boite(1.0, 0.18, 0.18); b.rotateZ(s * 0.55); put(L, b, fer, ax + s * 0.4, 0.45, az, 0, 0.06); put(L, boite(0.18, 0.4, 0.3), fer, ax + s * 0.82, 0.72, az, 0, 0.05); }
+  put(L, new THREE.TorusGeometry(0.22, 0.06, 5, 10), fer, ax, 2.35, az, 0, 0);
+  r = { g: fusion(L.g), o: fusion(L.o) };
+  for (const g of [...L.g, ...L.o]) g.dispose();
+  cacheCpt.set(denree, r);
+  return r;
+}
+// la bouée du comptoir : flotteur rouge et blanc, mât et pavillon (posé à part : il change de couleurs)
+const BOUEE = (() => { const L = lot(); put(L, cyl(0.5, 0.62, 0.8, 10), 0xd9322a, 0, 0.1, 0, 0, 0.08); put(L, cyl(0.52, 0.55, 0.26, 10), 0xf6f2ea, 0, 0.3, 0, 0, 0); put(L, cyl(0.07, 0.07, 3.4, 6), 0x5b3a1e, 0, 2.0, 0, 0, 0.05); return { g: fusion(L.g), o: fusion(L.o) }; })();
+const LIBRE = '#f4f1ea', comptoirs = new Map(); // id → { cle, groupe, ponton, bouee, pav, navires, chaloupes, cols, … }
+function majComptoirs(etat, epoque) {
+  const vus = new Set();
+  for (const c of etat.comptoirs || []) {
+    vus.add(c.id);
+    const proprios = (c.navires || []).slice(0, 3).map(n => n.proprio), dispute = !!c.dispute;
+    const cle = `${c.case}|${c.denree}|${epoque}|${proprios.map(couleurDe).join(',')}|${dispute ? c.dispute : ''}`;
+    let w = comptoirs.get(c.id);
+    if (w?.cle === cle) continue;
+    if (w) jeterComptoir(w);
+    const p = posCase(c.case), a0 = hache(c.case, 7) * 6.28, m = modeleComptoir(c.denree);
+    const ponton = new THREE.Group(); ponton.add(new THREE.Mesh(m.g, MAT), new THREE.Mesh(m.o, CONT));
+    ponton.scale.setScalar(ECH_NAV); ponton.position.set(p.x, MER + 0.01, p.z); ponton.rotation.y = a0; groupe.add(ponton);
+    const bouee = new THREE.Group(); bouee.add(new THREE.Mesh(BOUEE.g, MAT), new THREE.Mesh(BOUEE.o, CONT)); bouee.scale.setScalar(ECH_NAV);
+    bouee.position.set(p.x + Math.cos(a0 + 2.2) * 0.33, MER, p.z - Math.sin(a0 + 2.2) * 0.33); groupe.add(bouee);
+    // couleurs du pavillon : le camp qui occupe, ceux qui se disputent (et le camp qui conteste), sinon blanc
+    const cols = [...new Set([...proprios, ...(typeof c.dispute === 'number' ? [c.dispute] : [])].map(couleurDe))];
+    const pav = drapeau(bouee, cols[0] || LIBRE, 0.04, 3.1, 0, 2.0, 1.3, 0);
+    const navires = proprios.map((pr, k) => {
+      const a = a0 + 0.9 + k * 2.09, n = creerNavire('flute', epoque, couleurDe(pr), { ferle: true });
+      n.place = { x: p.x + Math.cos(a) * 0.6, z: p.z + Math.sin(a) * 0.6, cap: -(a + Math.PI / 2) };
+      return n;
+    });
+    const chaloupes = navires.map((n, k) => ({ ...chaloupe(couleurDe(proprios[k]), palierRoy(proprios[k])), n, t0: k * 2.3 }));
+    // l'étiquette : la denrée (pastille de sa couleur), libre, occupé (places prises sur 3) ou disputé
+    const [col, nom] = DENREES[c.denree] || [0xb08a5a, c.denree];
+    const fond = dispute ? '#b3261e' : proprios.length ? couleurDe(proprios[0]) : '#6b6455';
+    const html = `<div class="arm" style="--c:${fond}"><i style="display:inline-block;width:8px;height:8px;margin-right:4px;border:1.5px solid #24180f;border-radius:2px;background:#${col.toString(16).padStart(6, '0')}"></i>${echapper(nom)} · ${dispute ? '⚔ disputé' : proprios.length ? `⚓ ${proprios.length}/3` : 'libre'}</div>`;
+    comptoirs.set(c.id, { cle, p, html, ponton, bouee, pav, navires, chaloupes, cols: cols.length ? cols : [LIBRE], dispute, ph: Math.random() * 6 });
+  }
+  for (const [id, w] of comptoirs) if (!vus.has(id)) { jeterComptoir(w); comptoirs.delete(id); }
+  for (const [id, w] of comptoirs) etiquette('mc' + id, w.html, w.p.x, 0.5, w.p.z, { loin: 75 });
+  balayer('mc');
+}
+function jeterComptoir(w) { groupe.remove(w.ponton, w.bouee); w.navires.forEach(ote); w.chaloupes.forEach(c => groupe.remove(c.g)); }
+
+// ------------------------------------------------------------------ routes commerciales : ruban pointillé sur l'eau (animé ; arrêté et rouge si coupée), flûte qui le parcourt
+// La largeur du ruban suit le zoom (à peu près constante à l'écran, bornée : RUBAN) : le tampon garde l'axe du tracé et, par sommet, le côté
+// où l'écarter (attribut cote), que le nuanceur multiplie par la largeur du moment ; de loin, un liseré sombre continu le détache de la mer.
+function texPointilles() {
+  const c = document.createElement('canvas'); c.width = 32; c.height = 8;
+  const g = c.getContext('2d'); g.fillStyle = '#24180f'; g.fillRect(0, 0, 19, 8); g.fillStyle = '#fff'; g.fillRect(2, 2, 15, 4);
+  const t = new THREE.CanvasTexture(c); t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const TEX_RTE = [texPointilles(), texPointilles()]; // pointillés qui défilent, pointillés arrêtés
+const RUBAN = { min: 0.075, max: 0.42, k: 0.0085 }; // largeur = cam.d × k, bornée (0,075 de tout près, comme avant)
+const U_LARG = { value: RUBAN.min }, U_LISERE = { value: 0 };
+/** Le matériau écarte chaque sommet de l'axe du ruban de cote × la largeur du moment (uniforme partagé) ; les pointillés gardent leurs proportions. */
+const elargi = (m, larg) => { m.onBeforeCompile = s => { s.uniforms.uLarg = larg; s.vertexShader = 'attribute vec2 cote;\nuniform float uLarg;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.xz += cote * uLarg;')
+  .replace('#include <uv_vertex>', `#include <uv_vertex>\n#ifdef USE_MAP\nvMapUv.x *= ${RUBAN.min} / uLarg;\n#endif`); }; return m; }; // (les pointillés s'allongent avec le ruban)
+const M_LISERE = elargi(new THREE.MeshBasicMaterial({ color: 0x1a120c, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }), U_LISERE);
+const matsRte = new Map();
+function matRoute(col, coupee) {
+  const k = col + (coupee ? '|c' : '');
+  let m = matsRte.get(k);
+  if (!m) { m = elargi(new THREE.MeshBasicMaterial({ color: col, map: TEX_RTE[coupee ? 1 : 0], transparent: true, depthWrite: false, side: THREE.DoubleSide }), U_LARG); matsRte.set(k, m); }
+  return m;
+}
+/** Un ruban à fleur d'eau le long d'un tracé lissé (axe et côtés : la largeur est donnée par le matériau) ; u (texture) compte la
+ *  distance parcourue, pour les pointillés. */
+function rubanPointille(R) {
+  const n = Math.max(2, Math.ceil(R.long / 0.08) + 1), P = [], C = [], U = [], I = [];
+  for (let k = 0; k < n; k++) {
+    const sd = R.long * k / (n - 1), p = R.en(sd), px = Math.sin(p.cap) / 2, pz = Math.cos(p.cap) / 2;
+    P.push(p.x, MER + 0.012, p.z, p.x, MER + 0.012, p.z); C.push(px, pz, -px, -pz); U.push(sd / 0.24, 0, sd / 0.24, 1);
+    if (k) I.push(2 * k - 2, 2 * k - 1, 2 * k, 2 * k - 1, 2 * k + 1, 2 * k);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('cote', new THREE.Float32BufferAttribute(C, 2)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I);
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(R.en(R.long / 2).x, MER, R.en(R.long / 2).z), R.long / 2 + 1); // (l'axe seul sous-estimerait le ruban élargi)
+  return g;
+}
+const routesMer = new Map(); // id → { cle, mesh, lisere, navire, nav, mi, coupee }
+function majRoutesMer(etat, epoque) {
+  const liste = etat.routes_mer || (etat.routes || []).filter(r => r && r.chemin); // (etat.routes : aussi les routes de terre, des tableaux)
+  const vus = new Set();
+  for (const r of liste) {
+    if (!(r.chemin?.length >= 2)) continue;
+    vus.add(r.id);
+    const col = couleurDe(r.proprio), cle = `${r.chemin.join(',')}|${col}|${r.coupee ? 1 : 0}|${epoque}`;
+    let w = routesMer.get(r.id);
+    if (w?.cle === cle) continue;
+    if (w) jeterRoute(w);
+    const R = cheminLisse(r.chemin.map(c => { const q = posCase(c); return [q.x, q.z]; })), geo = rubanPointille(R);
+    const mesh = new THREE.Mesh(geo, matRoute(r.coupee ? '#d0302a' : col, r.coupee)), lisere = new THREE.Mesh(geo, M_LISERE);
+    mesh.renderOrder = 2; lisere.renderOrder = 1; groupe.add(lisere, mesh);
+    const navire = r.coupee ? null : creerNavire('flute', epoque, col, {});
+    w = { cle, mesh, lisere, navire, nav: navire && { route: R, t0: hache(r.id, 3) * 30 }, mi: R.en(R.long / 2), coupee: !!r.coupee };
+    routesMer.set(r.id, w);
+  }
+  for (const [id, w] of routesMer) if (!vus.has(id)) { jeterRoute(w); routesMer.delete(id); }
+  for (const [id, w] of routesMer) if (w.coupee) etiquette('mr' + id, '<div class="arm" style="--c:#b3261e">✂ route coupée</div>', w.mi.x, 0.3, w.mi.z, { loin: 75 });
+  balayer('mr');
+}
+const jeterRoute = w => { groupe.remove(w.mesh, w.lisere); w.mesh.geometry.dispose(); if (w.navire) ote(w.navire); };
+
+// commerce et horizon, à chaque image : pointillés, flûtes des routes, comptoirs (bouée, mouillage, chaloupes, escarmouches), sorties
+function imageCommerce(now, dt, t) {
+  TEX_RTE[0].offset.x = -t * 0.8;
+  // le ruban garde à peu près sa largeur à l'écran ; de loin, son liseré sombre se montre (de près, rien ne change)
+  U_LARG.value = Math.min(RUBAN.max, Math.max(RUBAN.min, cam.d * RUBAN.k)); U_LISERE.value = U_LARG.value * 1.55; M_LISERE.opacity = 0.5 * lisse(12, 34, cam.d); M_LISERE.visible = M_LISERE.opacity > 0.01;
+  for (const [, w] of routesMer) if (w.navire && !w.navire.pilote) { const p = poseNavette(w.nav, t); poser(w.navire, p.x, p.z, p.cap, t, dt, { vitesse: p.vit }); }
+  for (const s of sorties) { animerFleche(s.fleche, t); s.balise.position.y = MER + Math.sin(t * 1.5 + s.ph) * 0.008; s.balise.rotation.z = Math.sin(t * 1.2 + s.ph) * 0.07; }
+  for (const [, w] of comptoirs) {
+    w.bouee.position.y = MER + Math.sin(t * 1.7 + w.ph) * 0.008; w.bouee.rotation.set(Math.sin(t * 1.3 + w.ph) * 0.08, 0, Math.cos(t * 1.1 + w.ph) * 0.08);
+    w.ponton.position.y = MER + 0.01 + Math.sin(t * 1.1 + w.ph) * 0.003;
+    if (w.cols.length > 1) w.pav.material = matPav(w.cols[Math.floor(t / 1.2) % w.cols.length]);
+    for (const n of w.navires) if (!n.pilote) poser(n, n.place.x, n.place.z, n.place.cap + Math.sin(t * 0.12 + n.ph) * 0.05, t, dt, { mouille: true });
+    // chaloupes : du flanc du marchand au bord du ponton, chargées à l'aller, à vide au retour
+    for (const c of w.chaloupes) {
+      const A = c.n.place, B = w.p, ax = A.x + (B.x - A.x) * 0.2, az = A.z + (B.z - A.z) * 0.2, bx = A.x + (B.x - A.x) * 0.6, bz = A.z + (B.z - A.z) * 0.6;
+      const u = (t + c.t0) % 7, f = u < 3 ? lisse(0, 3, u) : u < 3.5 ? 1 : u < 6.5 ? 1 - lisse(3.5, 6.5, u) : 0, x = ax + (bx - ax) * f, z = az + (bz - az) * f;
+      c.g.visible = !c.n.pilote; c.pass.visible = u < 3.25;
+      c.g.position.set(x, MER + 0.004 + Math.sin(t * 2 + c.ph) * 0.004, z);
+      c.g.rotation.set(Math.sin(t * 3 + c.ph) * 0.06, capX(bx - ax, bz - az) + (u < 3.25 ? 0 : Math.PI), Math.sin(t * 2.4) * 0.05);
+      if (c.g.visible && f > 0.05 && f < 0.95 && Math.random() < dt * 3) ecume(x, z, 0.22, 1);
+    }
+    if (w.dispute && w.navires.length && Math.random() < dt * 0.7) { // escarmouche entre marchands rivaux
+      const n = w.navires[Math.random() * w.navires.length | 0], p = versMonde(n.corps, 0, n.m.T.H * 0.7, n.m.T.W / 2 + 0.2);
+      eclat(p); bouffee(p.x, p.y, p.z, 'poudre', 0.8);
+      setTimeout(() => gerbe(w.p.x + (Math.random() - 0.5) * 0.9, w.p.z + (Math.random() - 0.5) * 0.9, 0.6), 260);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ abordage : grappins (cordes entre les flancs qui se font face) et fusillade
+const flanc = (A, B) => Math.sign(Math.sin(A.g.rotation.y) * (B.g.position.x - A.g.position.x) + Math.cos(A.g.rotation.y) * (B.g.position.z - A.g.position.z)) || 1;
+function cordage(paires) {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(paires * 18), 3)); g.setDrawRange(0, 0);
+  const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xe0c890 }));
+  l.frustumCulled = false; groupe.add(l);
+  return l;
+}
+/** Trois grappins de A vers B, écrits dans le tampon à partir du sommet k ; rend le sommet suivant. */
+function grappins(pos, k, A, B) {
+  const sA = flanc(A, B), sB = flanc(B, A);
+  for (const x of [-1.4, 0, 1.4]) {
+    const a = versMonde(A.corps, x, A.m.T.H + 0.5, sA * A.m.T.W / 2), b = versMonde(B.corps, x * 0.8, B.m.T.H + 0.3, sB * B.m.T.W / 2);
+    pos.setXYZ(k++, a.x, a.y, a.z); pos.setXYZ(k++, b.x, b.y, b.z);
+  }
+  return k;
+}
+function fusillade(A, B, dt) {
+  if (Math.random() > dt * 7) return;
+  const f = Math.random(), a = A.g.position, b = B.g.position, x = a.x + (b.x - a.x) * f + (Math.random() - 0.5) * 0.25, z = a.z + (b.z - a.z) * f + (Math.random() - 0.5) * 0.06;
+  bouffee(x, MER + 0.09, z, 'poudre', 0.45); eclat({ x, y: MER + 0.09, z });
+}
+const fermer = l => { groupe.remove(l); l.geometry.dispose(); l.material.dispose(); };
+
+/** Un corsaire fond sur un marchand : il le rattrape, tire un coup de semonce, jette ses grappins (fusillade, fumée), et le marchand
+ *  hisse ses couleurs ; puis le corsaire rentre (le marchand de passage le suit et s'efface, un autre regagne sa place). */
+export function abordageCorsaire(flotteId, caseMarchand, { proprio, duree = 9000 } = {}) {
+  const v = flottes.get(flotteId);
+  if (!E || !v || v.parti || !v.navires.length || v.navires[0].pilote) return 0;
+  const C = v.navires[0], p = posCase(caseMarchand);
+  let M = null, temporaire = false;
+  for (const [, w] of flottes) if (!M && w !== v && !w.parti && w.case === caseMarchand && w.proprio !== v.proprio) M = w.navires.find(n => !n.pilote) || null;
+  for (const [, w] of comptoirs) if (!M && Math.hypot(w.p.x - p.x, w.p.z - p.z) < 0.5) M = w.navires.find(n => !n.pilote) || null;
+  if (!M) {
+    M = creerNavire('flute', E.epoque?.cle || 'ancien', couleurDe(proprio ?? 99), {}); temporaire = true;
+    M.g.position.set(p.x, MER, p.z); M.g.rotation.y = hache(caseMarchand, 3) * 6.28;
+  }
+  C.pilote = M.pilote = true;
+  const t0 = performance.now(), D = Math.max(6, duree / 1000), K = D / 9, cordes = cordage(1), fait = {}; // (K : les temps de la scène, donnés pour 9 s)
+  const c0 = C.g.position.lengthSq() ? { x: C.g.position.x, z: C.g.position.z } : { x: v.x, z: v.z }, m0 = { x: M.g.position.x, z: M.g.position.z, cap: M.g.rotation.y };
+  let sc = C.g.rotation.y, mx = m0.x, mz = m0.z;
+  const cote = Math.sign(Math.sin(m0.cap) * (camera.position.x - m0.x) + Math.cos(m0.cap) * (camera.position.z - m0.z)) || 1;
+  scenes.push({
+    maj(now, dt, t) {
+      const ut = (now - t0) / 1000, u = ut / K;
+      if (ut > D) { C.pilote = M.pilote = false; fermer(cordes); if (temporaire) { estomper(M, 1); ote(M); } return false; }
+      // le marchand fuit droit devant, puis est saisi ; le corsaire vient se ranger le long de son flanc, du côté de la caméra
+      const fuite = 0.07 * Math.min(u, 4), fx = m0.x + Math.cos(m0.cap) * fuite, fz = m0.z - Math.sin(m0.cap) * fuite;
+      const bx = fx + Math.sin(m0.cap) * 0.3 * cote, bz = fz + Math.cos(m0.cap) * 0.3 * cote, retour = lisse(6.8, 9 - 0.3 / K, u), a = lisse(0, 4, u);
+      const cx = c0.x + (bx - c0.x) * a + (c0.x - bx) * retour, cz = c0.z + (bz - c0.z) * a + (c0.z - bz) * retour;
+      const dx = cx - C.g.position.x, dz = cz - C.g.position.z, vit = Math.hypot(dx, dz) / Math.max(dt, 1e-3);
+      const voulu = u > 4 && u < 6.8 ? m0.cap : vit > 0.04 ? capX(dx, dz) : sc;
+      sc += Math.atan2(Math.sin(voulu - sc), Math.cos(voulu - sc)) * Math.min(1, dt * 3);
+      poser(C, cx, cz, sc, t, dt, { vitesse: vit > 0.04 ? 0.3 : 0 });
+      // pris : le marchand de passage suit le corsaire ; un autre regagne sa place
+      if (temporaire && u > 6.8) { const k = Math.min(1, dt * 1.5); mx += (cx - Math.cos(sc) * 0.55 - mx) * k; mz += (cz + Math.sin(sc) * 0.55 - mz) * k; }
+      else { mx = fx + (m0.x - fx) * retour; mz = fz + (m0.z - fz) * retour; }
+      poser(M, mx, mz, temporaire && u > 6.8 ? sc : m0.cap, t, dt, { vitesse: u < 4 || (temporaire && u > 6.8) ? 0.3 : 0 });
+      if (temporaire) estomper(M, 1 - lisse(D - 1.6, D - 0.2, ut));
+      if (u > 2.6 && !fait.semonce) { // coup de semonce, par l'avant
+        fait.semonce = true; const q = versMonde(C.corps, C.m.T.L / 2 - 0.3, C.m.T.H + 0.3, 0);
+        eclat(q, 1.5); bouffee(q.x, q.y, q.z, 'poudre', 1.1); setTimeout(() => gerbe(fx + Math.cos(m0.cap) * 0.45, fz - Math.sin(m0.cap) * 0.45), 300);
+      }
+      const accroche = u > 4 && u < 6.8;
+      cordes.geometry.setDrawRange(0, accroche ? grappins(cordes.geometry.attributes.position, 0, C, M) : 0);
+      cordes.geometry.attributes.position.needsUpdate = true;
+      if (accroche) fusillade(C, M, dt);
+      if (u > 4 && !fait.cri) { fait.cri = true; effet(bx, 0.55, bz, '⚔️', 1600); }
+      if (u > 6 && !fait.prise) { fait.prise = true; hisser(M, v.couleur); } // pris : les couleurs du camp du corsaire
+      return true;
+    },
+  });
+  return D * 1000;
+}
+
+// ------------------------------------------------------------------ bataille navale pilotée par phases : deux lignes (4 navires montrés au plus par camp)
+let navale = null; // { cle, x, z, phase, t0, salve, k, cordes, fleche, camps: [{ proprio, roy, s, navires, total, reste }] }
+export function sceneNavale(o) {
+  if (!o) { finNavale(); return; }
+  const epoque = o.epoque || E?.epoque?.cle || 'ancien', now = performance.now();
+  const cle = `${o.case}|${epoque}|${o.camps.map(c => `${c.proprio}:${JSON.stringify(c.navires)}`).join(';')}`;
+  if (navale?.cle !== cle) {
+    finNavale();
+    const p = posCase(o.case);
+    navale = { cle, x: p.x, z: p.z, phase: null, cordes: cordage(4), fleche: null, camps: o.camps.slice(0, 2).map((c, k) => {
+      const roy = couleurDe(c.proprio), s = k ? -1 : 1, liste = [];
+      for (const [u, n] of Object.entries(c.navires || {}).sort((a, b) => (RANG[a[0]] ?? 9) - (RANG[b[0]] ?? 9))) for (let j = 0; j < n && liste.length < 4; j++) liste.push(modeleDe(u, epoque));
+      const navires = liste.map((ty, i) => Object.assign(creerNavire(ty, epoque, roy, {}), { i, x: p.x + (i - (liste.length - 1) / 2) * 0.62 - 0.5, z: p.z + s * 1.6, cap: capX(1, -s * 0.45) }));
+      return { proprio: c.proprio, roy, s, navires, total: Object.values(c.navires || {}).reduce((a, b) => a + b, 0), reste: 0 };
+    }) };
+  }
+  const N = navale;
+  if (o.phase !== N.phase) { N.phase = o.phase; N.t0 = now; N.salve = now + 900; N.k = 0; }
+  // coulés et pris : une part des navires montrés, au prorata (au moins un dès qu'il y en a) ; les pris hissent les couleurs du vainqueur
+  N.camps.forEach((c, k) => {
+    const part = v => (v > 0 ? Math.min(c.navires.length, Math.max(1, Math.round(v * c.navires.length / Math.max(1, c.total)))) : 0);
+    let nc = c.navires.filter(n => n.coule).length, np = c.navires.filter(n => n.pris).length;
+    for (let i = c.navires.length - 1; i >= 0 && nc < part(o.coules?.[k] || 0); i--) {
+      const n = c.navires[i]; if (n.coule || n.pris) continue;
+      n.coule = true; nc++;
+      mourants.push({ n, f: feu(n.corps, -0.5, n.m.T.H, 0, 6), x0: n.x, z0: n.z, x: n.x, z: n.z, cap: n.cap, t0: now + 900 + nc * 400 });
+    }
+    for (let i = 0; i < c.navires.length && np < part(o.pris?.[k] || 0); i++) { const n = c.navires[i]; if (n.coule || n.pris) continue; n.pris = true; np++; hisser(n, N.camps[1 - k]?.roy ?? NOIR); }
+    c.reste = Math.max(0, c.total - (o.coules?.[k] || 0) - (o.pris?.[k] || 0));
+  });
+  // le vent : une flèche sur l'eau, du camp qui a le vent vers l'autre
+  if (N.fleche) { jeterFleche(N.fleche); N.fleche = null; }
+  if (N.camps[o.vent]) { const s = N.camps[o.vent].s; N.fleche = fleche(N.x + 1.75, N.z + s * 0.3, 0, -s, 0xeef7ff); }
+  N.camps.forEach((c, k) => etiquette('mn' + k, `<div class="arm" style="--c:${c.roy}">⚓ ${c.reste}${o.vent === k ? ' · 🌬 au vent' : ''}</div>`, N.x - 1.5, 0.4, N.z + c.s * 0.5, { loin: 90 }));
+  balayer('mn');
+}
+function finNavale() {
+  if (!navale) return;
+  for (const c of navale.camps) for (const n of c.navires) if (!n.coule) ote(n);
+  fermer(navale.cordes);
+  if (navale.fleche) jeterFleche(navale.fleche);
+  navale = null;
+  balayer('mn'); balayer('mn'); // (deux passes : la première ne fait que marquer les étiquettes revues)
+}
+function imageNavale(now, dt, t) {
+  const N = navale;
+  if (!N) return;
+  const u = (now - N.t0) / 1000, [A, B] = N.camps, k = Math.min(1, dt * 1.4), paires = Math.min(A.navires.length, B?.navires.length || 0);
+  for (const c of N.camps) {
+    let zs = 0, nz = 0;
+    for (const n of c.navires) {
+      if (n.coule) continue;
+      const s = c.s, xi = N.x + (n.i - (c.navires.length - 1) / 2) * 0.62;
+      let tx = xi, tz, tc = 0, vit = 0.12;
+      if (N.phase === 'approche') { tz = N.z + s * (1.6 - 1.05 * lisse(0, 6, u)); tc = capX(1, -s * 0.45 * (1 - lisse(3, 7, u))); tx = xi - 0.5 + 0.5 * lisse(0, 7, u); vit = 0.3; }
+      else if (N.phase === 'bordees') { tz = N.z + s * 0.42; tx = xi + Math.sin(u * 0.3) * 0.05; }
+      else if (N.phase === 'abordage') { const p = n.i < paires; tz = N.z + s * (p ? 0.14 : 0.55); if (p) tx = N.x + (n.i - (A.navires.length - 1) / 2) * 0.62; vit = 0.04; }
+      else { tz = N.z + (n.pris ? -s * 1.35 : s * 0.8); vit = 0.2; }
+      n.x += (tx - n.x) * k; n.z += (tz - n.z) * k; n.cap += Math.atan2(Math.sin(tc - n.cap), Math.cos(tc - n.cap)) * k;
+      poser(n, n.x, n.z, n.cap, t, dt, { vitesse: vit, roulis: N.phase === 'bordees' ? s * 0.03 : 0 });
+      zs += n.z; nz++;
+    }
+    if (nz) deplacer('mn' + N.camps.indexOf(c), N.x - 1.5, 0.4, zs / nz);
+  }
+  const vifs = c => c.navires.filter(n => !n.coule);
+  // bordées : chaque camp à son tour
+  if (N.phase === 'bordees' && B && now > N.salve) {
+    const tire = N.camps[N.k % 2], cibles = vifs(N.camps[1 - N.k % 2]);
+    vifs(tire).forEach((n, i) => bordee(n, cibles, i * 0.22, now, 1));
+    N.k++; N.salve = now + 1700;
+  }
+  // abordage : grappins et fusillade entre les navires appariés
+  let kv = 0;
+  if (N.phase === 'abordage' && u > 1.6) for (let i = 0; i < paires; i++) {
+    const a = A.navires[i], b = B.navires[i];
+    if (a.coule || b.coule) continue;
+    kv = grappins(N.cordes.geometry.attributes.position, kv, a, b); fusillade(a, b, dt);
+  }
+  N.cordes.geometry.setDrawRange(0, kv); N.cordes.geometry.attributes.position.needsUpdate = true;
+  if (N.fleche) animerFleche(N.fleche, t);
+}
+
 // ------------------------------------------------------------------ chaque image
 chaqueImage((dt, t) => {
   const now = performance.now();
   if (mois) for (const c of mois.combats) if (!c.fait && now >= c.t) { c.fait = true; bataille(c); }
   majTirs(now);
   for (const [id, v] of flottes) {
+    if (v.parti || v.sortie) { for (const n of v.navires) n.g.visible = false; continue; }
+    if (v.horizon) { // vers l'horizon (ou depuis) : en file le long du trajet, en fondu
+      const h = v.horizon, k = Math.min(1, (now - h.t0) / h.duree), p = poseHorizon(v.navires, h.route, k, h.part, t, dt);
+      v.x = p.x; v.z = p.z; v.cap = p.cap;
+      deplacer('f' + id, p.x, 0.75, p.z);
+      if (k >= 1) { v.horizon = null; v.navires.forEach(n => estomper(n, 1)); if (h.part) v.parti = true; etiquettes(); }
+      continue;
+    }
     let x = v.x, z = v.z, cap = v.cap, vit = 0;
-    if (v.anim) {
-      const a = v.anim, k = Math.min(1, (now - a.t0) / Math.max(1, a.duree));
-      const f = k * (a.trajet.length - 1), i = Math.min(a.trajet.length - 2, Math.floor(f)), r = f - i;
-      const p = posCase(a.trajet[i]), q = posCase(a.trajet[i + 1]);
-      x = p.x + (q.x - p.x) * r; z = p.z + (q.z - p.z) * r;
-      const c = capX(q.x - p.x, q.z - p.z), d = Math.atan2(Math.sin(c - (v.cap ?? c)), Math.cos(c - (v.cap ?? c)));
+    if (v.anim) { // le long du tracé, à vitesse régulière ; au bord de la fenêtre, en fondu
+      const a = v.anim, k = Math.min(1, (now - a.t0) / Math.max(1, a.duree)), sd = k * a.long;
+      let i = 0; while (i < a.pts.length - 2 && a.cum[i + 1] < sd) i++;
+      const p = a.pts[i], q = a.pts[i + 1], r = Math.min(1, (sd - a.cum[i]) / ((a.cum[i + 1] - a.cum[i]) || 1));
+      x = p[0] + (q[0] - p[0]) * r; z = p[1] + (q[1] - p[1]) * r;
+      const c = q[0] !== p[0] || q[1] !== p[1] ? capX(q[0] - p[0], q[1] - p[1]) : v.cap ?? 0, d = Math.atan2(Math.sin(c - (v.cap ?? c)), Math.cos(c - (v.cap ?? c)));
       cap = (v.cap ?? c) + d * Math.min(1, dt * 6); vit = k < 1 ? 0.3 : 0;
       v.x = x; v.z = z; v.cap = cap;
+      if (a.sortie || a.entree) {
+        const op = Math.min(a.sortie ? 1 - lisse(a.cum[a.cum.length - 2], a.long, sd) : 1, a.entree ? lisse(0, a.cum[1], sd) : 1);
+        v.navires.forEach(n => estomper(n, op));
+        if (a.sortie && k >= 1) { v.sortie = true; v.anim = null; v.navires.forEach(n => { estomper(n, 1); n.g.visible = false; }); etiquettes(); continue; }
+      }
     } else if (v.repos) {
       x = v.repos.x; z = v.repos.z;
       const d = Math.atan2(Math.sin(v.repos.cap - cap), Math.cos(v.repos.cap - cap));
@@ -472,6 +1021,7 @@ chaqueImage((dt, t) => {
     const places = v.bloc && !v.anim ? placesBlocus(v) : null;
     const file = FILE[Math.min(3, v.navires.length) - 1] || FILE[0], co = Math.cos(cap), si = Math.sin(cap);
     v.navires.forEach((n, i) => {
+      if (n.pilote) return; // mené par une scène (abordage)
       if (v.navette && i === v.navette.i && !v.anim) { const p = poseNavette(v.navette, t); poser(n, p.x, p.z, p.cap, t, dt, { vitesse: p.vit }); return; }
       if (places) { const p = places[i]; poser(n, p.x, p.z, p.cap + Math.sin(t * 0.12 + n.ph) * 0.04, t, dt, { mouille: true }); return; }
       const [ox, oz] = file[i] || [0, 0]; // ox le long du cap (+x local), oz par le travers
@@ -490,4 +1040,6 @@ chaqueImage((dt, t) => {
     if (u > 3.2) { ote(m.n); oublierFeu(m.f); mourants.splice(i, 1); }
   }
   for (let i = scenes.length - 1; i >= 0; i--) if (!scenes[i].maj(now, dt, t)) scenes.splice(i, 1);
+  imageCommerce(now, dt, t);
+  imageNavale(now, dt, t);
 });

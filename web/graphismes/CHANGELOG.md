@@ -3,6 +3,267 @@
 Numérotation : on change le premier chiffre quand un jeu doit adapter son code (fonction renommée, format d'état modifié),
 le deuxième pour un ajout (nouveau modèle, nouvelle animation), le troisième pour une correction.
 
+## 2.34.0 — 2026-11-24
+
+Les agents sur la carte (demandés par web_conquete, SPEC-POLITIQUE module 4, W6 ; ajout, rien ne change pour un jeu qui ne s'en sert pas).
+
+- `agents.js` (partie `guerre`) : `maillageAgent({ type, couleur, epoque, marche, cache, niveau, leger })`, un agent en figurine à l'échelle
+  des troupes de `maillageTroupe` (groupe à l'échelle 0,1, face à +z, géométries en cache) : espion (manteau sombre, écharpe du camp, tricorne
+  puis chapeau mou, lanterne sourde), gentilhomme (habit brodé à la couleur du camp, perruque, cheveux poudrés ou naturels selon l'époque,
+  épée au côté), prêtre (soutane, ceinture du camp, croix, chapeau rond), diplomate (habit de cour, écharpe en sautoir du camp,
+  porte-documents) ; habits selon l'époque (`ancien`, `lumieres`, `empire`, `industrie`) ; socle à la couleur du camp, le niveau (1 à 5)
+  en étoiles. Au repos, il regarde alentour et ajuste son chapeau (le prêtre bénit) ; `userData.marche` : il marche au pas ;
+  `userData.cache` : silhouette translucide et œil barré ; les deux se changent sans rien rebâtir. En qualité légère, la figurine est
+  d'un bloc (elle pivote doucement au repos). `jeterAgent(grp)` le retire.
+- `sceneMission({ type, position | case, couleurs, reussite, duree, epoque, echelle, cap, agent, parent })` : scènes courtes de mission,
+  posées, jouées et retirées toutes seules, qui rendent leur durée en ms : duel, sabotage, assassinat, espionnage, apaisement, diplomate
+  reçu, agent pris ; réussite et échec différents, marque ✓ ou ✗ à la fin. `finirMissions()` les arrête. Qualité légère : moins de pièces
+  et de particules.
+- `outils/installer.sh` : `agents.js` dans la partie `guerre`.
+- Maquette `maquettes/web_engine/agents.html` : les quatre agents par époque (au repos, en marche, cachés), une couleur au choix, une troupe
+  pour l'échelle, un bouton par scène, réussie ou manquée (`?vue=colonne,rangée` : de tout près ; `?mission=duel&echec` : une scène en
+  boucle).
+
+## 2.33.0 — 2026-11-24
+
+Les bras de mer (demandés par web_conquete : ses rias, fjords, lochs, golfes courts et estuaires étaient des rubans de rivière, en
+pointe, bordés de sable, avec une cascade à la mer ; ajout, rien ne change pour un jeu qui ne s'en sert pas).
+
+- `bras` (`plateau.js`, champ facultatif de la carte de `construire()`) : chaînes de cases du fond vers la case d'eau où elles
+  débouchent (un détroit : de l'eau aux deux bouts), une liste de cases ou `{ cases, largeur }`. Un ruban d'eau de mer, du matériau
+  translucide de la mer (même teinte, même transparence, suit `geler`), étroit au fond, qui s'élargit en trompe jusqu'à l'embouchure,
+  y descend au niveau de la mer et s'élargit encore dans la case d'eau, où il se fond dans la mer (dessiné avant le plan de la mer,
+  qu'il cache, et peint une seule fois là où il se recouvre : pas de double épaisseur d'eau) ; dessous, un fond de sable et un
+  mince liseré de roche. Ni berge de sable, ni cascade, ni barques ; arbres et rochers s'en écartent (`presRiviere`).
+- `ruban(pts, larg, y)` : `larg` peut être une demi-largeur par point.
+- Maquette `maquettes/web_engine/bras-de-mer.html` : une ria entre des collines, un fjord entre des montagnes, un estuaire où se
+  jette une rivière, un détroit ; « En rivière » montre les mêmes chaînes comme avant (`#ria`, `#fjord`, `#estuaire`, `#detroit`,
+  `?riviere`).
+
+## 2.32.0 — 2026-11-24
+
+Les troupes en campagne (demandées par web_conquete : de près, une armée de la carte de campagne était une longue file de figurines
+dessinée en 2D ; ajout, rien ne change pour un jeu qui ne s'en sert pas).
+
+- `maillageTroupe({ couleur, palier, armes, marche, leger })` (`modeles.js`) : une armée en petit groupe de figurines d'après ce qu'elle
+  compte (`armes = { inf, leg, cav, art }`, effectifs ou parts ; `compoTroupe` donne le compte) : porte-drapeau aux couleurs du camp,
+  infanterie de ligne (piquiers en 1700, grenadier ensuite), tirailleurs en habit vert, un ou deux cavaliers (dragons, cuirassiers,
+  hussards, lanciers selon le palier), un canon et son servant ; 10 figurines (6 en qualité légère). Au repos, la ligne en petit carré, le
+  drapeau derrière, deux tentes et un feu (sans eux en qualité légère) ; en marche, une colonne courte de deux de front, cavalerie en tête,
+  canon tiré par deux chevaux en queue, moins longue qu'une case. Uniformes du palier (`PALIERS`).
+- Animée sans rien rebâtir : le drapeau flotte (vu de face quel que soit le cap), et quand `userData.avance` est vrai la colonne marche au
+  pas (deux géométries en cache, jambes inversées, montrées en alternance, et un léger rebond) ; tant que le groupe est dans la scène,
+  rien s'il est masqué. `jeterTroupe(grp)` le retire et libère son drapeau.
+- `fantassin(…, pas)`, `canon(…, attele)` : paramètres facultatifs (jambes écartées pour la marche ; pièce sans avant-train ni attelage).
+  Les dessins d'avant ne changent pas.
+- Maquette `maquettes/web_engine/troupes.html` : une rangée par palier, au repos, en marche, infanterie seule, cavalerie et canons,
+  qualité légère (`?vue=colonne,rangée` : de tout près sur une case).
+
+## 2.31.0 — 2026-11-23
+
+La vue de loin d'une grande carte, la qualité automatique et la première image (demandés par web_conquete ; options facultatives,
+rien ne change pour un jeu qui ne s'en sert pas, sauf l'anticrénelage coupé en qualité légère).
+
+- Hexagones simples pour la vue de loin (`plateau.js`, `hexagonesSimples(true)` avant `construire()`, `casesSimples()`) : les cases
+  ne gardent que leur dessus (4 triangles) et les flancs qui se voient (vers une case plus basse, une colline en pente ou le bord) ;
+  le décor perd ses contours et ses pièces de moins de 0,1 de large (fleurs, cailloux, troncs, sillons), ses cônes leur fond, les
+  buttes des collines passent de 80 à 20 faces ; les routes perdent leurs contours. Les cases sont identiques à l'écran ; de loin le
+  décor est très proche (1,5 % des pixels changent sur la grande carte de mesure), de près il ne convient pas (sillons, troncs) :
+  pour des hexagones de moins d'une trentaine de pixels (web_conquete : les niveaux `leger` de `carte-moteur.js`).
+- Les cases sont écrites directement dans un seul maillage (plus de géométrie par case à copier puis fusionner) ; les rubans des
+  rivières et des routes dans des tableaux typés, sans copie ; l'usure des routes compte les tronçons d'un coup par parcours (mêmes
+  valeurs, vérifiées sur des réseaux au hasard). Même résultat à l'écran par défaut (0,01 % des pixels, l'anticrénelage).
+- Anticrénelage (`scene.js`) : choisi avant la création du moteur de rendu, coupé en qualité légère (adresse, choix enregistré ou
+  qualité devinée), forcé par `?aa=0` / `?aa=1` ; `qualite.aa`.
+- `reglerQualite(niveau, { retenir, echelle, decor, vie })` : `niveau` peut être `null` (options seules) ; `retenir: false` n'enregistre
+  pas le niveau ; `echelle` multiplie la définition ; `decor: false` donne un décor clairsemé (un compte d'un arbre par case de forêt,
+  ni arbres épars, ni buissons, ni fleurs ; les champs restent) en ne refaisant que le décor ; `vie: false` arrête et cache les
+  figures de `vie.js` et `quartiers.js` sans rien rebâtir. Les matériaux ne sont plus recompilés que si les ombres changent.
+- `prechauffer()` (`scene.js`) : compile les programmes des shaders pendant le chargement (`compileAsync` de three.js r186, ou
+  `compile` sans compilation parallèle, sans l'avertissement de three.js).
+- `PCFSoftShadowMap`, retiré de three.js, remplacé par `PCFShadowMap` (ce que three.js utilisait déjà, sans l'avertissement).
+- Départs et arrivées par l'horizon (`marine.js` : `departFlotte`, `departs`, ordre `route`, `arrivees`) : au-delà de la balise, la
+  flotte parcourt une distance qui suit le zoom (la moitié de `cam.d`, 4,5 au moins), en 8 à 10 s, ses navires grossis de loin
+  (jusqu'à ×3), en fondu seulement sur le dernier (ou le premier) cinquième ; son étiquette, plus grande (`.arm.horizon`), reste lisible
+  à tout zoom.
+- `eclairage(heure)` (`nuit.js`) : l'éclairage d'une heure fixe sans `meteo.js` (`'jour'`, `'aube'`, `'crepuscule'`, `'nuit'` ou des
+  poids `{ jour, aube, nuit, phase }`) : `climat` et les consignes de lumière de la scène ; fenêtres, lueurs et feux des phares
+  ressortent la nuit. Les couleurs de chaque heure (`LUMIERE`) sont désormais dans `nuit.js`, partagées avec `meteo.js`.
+- Mesures (Chromium sans GPU, processeur ralenti ×4, 1200 × 800) : grande carte de 130 × 92 cases vue de loin comme les niveaux légers
+  de web_conquete (hexagones de 14 px, un arbre par forêt) : qualité légère, 2 003 k → 568 k triangles avec les hexagones simples
+  (÷ 3,5), 20 → 17 appels de dessin, boucle JS 11,6 → 6,3 ms par image ; qualité normale (ombres), 3 181 k → 1 123 k (÷ 2,8).
+  `construire()` de cette carte (décor par morceaux, sans ralentissement) 492 → 279 ms, `majRoutes` 296 → 229 ms. Qualité légère
+  sans anticrénelage : batiments-empire 230 → 104 ms par image, marine-empire 230 → 153 ms, carte-complete 447 → 305 ms (rendu
+  logiciel : à refaire sur le Pi).
+- Essais : `essai-decor-progressif.mjs` vérifie aussi les hexagones simples (par morceaux comme d'un coup, et rien que des pièces
+  du décor complet) ; les crochets des deux essais suivent la nouvelle ligne de `p()`.
+
+## 2.30.0 — 2026-11-23
+
+Corrections de l'époque d'Empire demandées après la 2.29.0 (web_conquete ; utilisables par tous les jeux, champs nouveaux facultatifs,
+rien ne change pour un jeu qui ne s'en sert pas).
+
+- Le phare éclaire la nuit (`nuit.js`, `feuPhare(x, y, z, faisceau)`) : la lanterne brille (halo face à la caméra) et deux faisceaux
+  lumineux (mélange additif, qui s'éteignent vers le bout) balaient la mer ; la nuit et au crépuscule, discrets le jour ; en 1700, le
+  brasier : un halo orangé, sans faisceau. En qualité normale ou riche, un grand halo et la tache de chaque faisceau sur l'eau (`lueur`) ;
+  en qualité légère, la lanterne et les faisceaux seulement. Tous les phares tiennent en deux appels de dessin (maillages instanciés).
+  Le feu est demandé à chaque image par le bâtiment posé (`maillageBatiment` : nouvelle entrée `{ type: 'phare', pos, faisceau }` de
+  `anim`, que `animerPose`/`synchroniser` de monde.js posent) et par ses pièces mobiles (`animationsAncien` : `ex.feux` de `modele()`,
+  nouveau champ `feux` du modèle, animé par `animer()`) ; une même lanterne demandée deux fois n'est dessinée qu'une fois. Le faisceau jaune
+  pâle (une pièce mobile opaque) disparaît.
+- La barrière de la douane s'ouvre (`modeles.js`, `monde.js`) : le bras rayé aux couleurs du camp est une pièce mobile (`brasBarriere(couleur)`,
+  entrée `{ type: 'barriere', pos, couleur }` de `anim`, posée dans le groupe du bâtiment par `animerPose`) qui pivote dans le plan du sol
+  (lisible vue de haut) : fermé en travers de la route, il s'ouvre pendant que la charrette attend, reste ouvert à son passage et se rabat
+  après, sur la même horloge que la charrette d'animations.js (`PIECES_EMPIRE.barriere.T`, `.ouverte(u)`). Poteau d'appui en face.
+- Les routes commerciales se voient de loin (`marine.js`) : la largeur du ruban suit le zoom (à peu près constante à l'écran, de 0,075 de
+  tout près à 0,42 au plus ; pointillés aux mêmes proportions), calculée par le nuanceur (rien n'est rebâti) ; de loin, un liseré sombre continu.
+- Une flotte part vers le bon côté : `etat.sorties[].vers = [dx, dz]` (de quel côté est le théâtre : flèche, départs et arrivées par cette
+  balise) ; `flottes[].sortie` (la balise à prendre) ou `flottes[].vers` (la direction du théâtre : la balise qui va le mieux de ce côté,
+  sinon droit vers le bord de la fenêtre) avec l'ordre `route` ; `arrivees[].vers` (le côté d'où elle vient). Sans eux, comme avant.
+- Une flotte qui sort de la vue ne saute plus (`jouerMoisMarine`) : un mouvement de flotte avec `sortie: true` (ou `[dx, dz]`), ou dont le
+  trajet finit par des cases négatives (hors fenêtre), va jusqu'au bord puis s'estompe au-delà ; avec `entree: true` (ou `[dx, dz]`), ou un
+  trajet qui commence hors fenêtre, elle paraît au bord en fondu puis navigue. Les mouvements avancent désormais à vitesse régulière le long
+  de leurs cases (même tracé qu'avant). Format en tête de marine.js.
+- Départ d'une flotte que le jeu ne suit plus : `departFlotte({ case, proprio, navires, sortie?, vers?, armee?, epoque? })` (exportée) et
+  le champ `departs` du rapport de `jouerMoisMarine` : la flotte gagne la balise, s'éloigne et s'efface, sans exister dans `etat.flottes`
+  (elle survit à `majMarine`).
+- Chantier visible (`animations.js`) : `maillageEnChantier({ cle, couleur, epoque, saison, neige, av })`, n'importe quel bâtiment ancien
+  monté jusqu'à la part `av` des travaux (0 à 1 : murs ouverts en haut, toits posés à la fin) sous un échafaudage de bois qui monte avec lui,
+  maçon, manœuvre, porteur et chèvre de levage (`chantierVivant`) ; un modèle de `modele()`, à animer par `animer()`. (`maillageChantier()`
+  n'est qu'un échafaudage fixe ; `chantierVivant` seul ne montre pas le bâtiment.)
+- Raspberry Pi (réglage de qualité de scene.js) : en qualité légère, `animationsAncien` ne pose que les deux premières lignes de chaque
+  recette (moins de pièces mobiles, donc moins d'appels de dessin) ; pas de grand halo du phare ; les drapeaux des bâtiments partagent un
+  matériau par couleur (un par drapeau avant) ; `nuit.js` n'alloue plus de tableaux à chaque image (taches de lumière, feux) et accepte
+  bien 400 taches (66 avant, par erreur). Mesuré dans Chromium sans GPU, processeur ralenti ×4, qualité légère,
+  mêmes maquettes avant et après : carte-complete passe de 1048–1122 à 831–851 appels de dessin par image (−20 %, triangles 262 k → 232 k),
+  batiments-empire de 362–372 à 307–313 (−16 %) ; la mer de marine-empire reste à 77–78 appels (le liseré des routes ne se dessine que
+  de loin, les feux des phares seulement s'il y en a). Le temps par image y est celui du rendu logiciel (230 à 700 ms) : à refaire sur le Pi.
+- Maquettes : `batiments-empire.html` (phare de nuit, barrière, réglage « Chantier », `?heure=nuit&chantier=0.4`), `marine-empire.html`
+  (phare sur la côte et heure, routes de loin, départ orienté vers la Baltique, sortie et entrée dans la vue, départ non suivi).
+
+## 2.29.0 — 2026-11-23
+
+Les bâtiments et la marine de l'époque d'Empire (pour web_conquete, chantier « Empire » : emplacements, marine, commerce
+maritime ; utilisables par tous les jeux, rien ne change pour ceux qui ne s'en servent pas).
+
+- Nouveaux bâtiments anciens (`modeles.js`, `BATR`), aux quatre époques, à la couleur du camp, en ruine automatiquement :
+  `chantier_naval`, `cale_seche`, `ecole_militaire`, `universite`, `seminaire`, `phare`, `douane`, et sept plantations
+  (`plantation_sucre`, `plantation_tabac`, `plantation_cafe`, `plantation_coton`, `plantation_the`, `plantation_epices`,
+  `plantation_indigo`). L'eau est du côté +x pour le chantier naval, la cale sèche et le phare (comme `port`). Export
+  `PIECES_EMPIRE` : les points où `animations.js` accroche leurs pièces mobiles.
+- Leurs animations (`animations.js`, `RECETTES`) : coque bordée planche par planche (`bordages`), balancier de pompe (`pompe`),
+  cadets à l'exercice et tambour (`cadets`, `tambour`), étudiants en robe (`etudiants`), cloche et procession (`cloche`,
+  `procession`), faisceau du phare (`faisceau`), charrette arrêtée à la douane (`douane`), récolte (`recolte`), moulin à sucre
+  (`moulinSucre`), `ouvrierEn`.
+- Marine (`marine.js`), champs d'état facultatifs : comptoirs en mer (`etat.comptoirs`), routes commerciales
+  (`etat.routes_mer` : ne pas les mettre dans `etat.routes`, que `plateau.js` lit autrement), balises vers les autres théâtres
+  (`etat.sorties`), corsaires (`flottes[].ordre = 'corsaire'`) et départs (`'route'`) ; rapport de `jouerMoisMarine` :
+  `arrivees`, `abordages` ; nouvelles fonctions `abordageCorsaire(...)` et `sceneNavale({case, camps, phase, vent, coules, pris})`
+  (bataille navale pilotée phase par phase) ; navire `cuirasse` ; `fregate_helice` et `vaisseau_helice` reconnus.
+- Maquettes `maquettes/web_engine/batiments-empire.html` (galerie et village d'essai) et `marine-empire.html`.
+
+## 2.28.0 — 2026-11-23
+
+Le décor par morceaux (`plateau.js`, au choix du jeu) : `decorProgressif(ms)` ; avec ms > 0, `construire()`, `majEtat()`,
+`majSaison()`… ne bâtissent plus aussitôt que les cases, le relief, les rivières et les contours ; le décor (arbres, buissons,
+rochers, montagnes, champs, fleurs) est posé ensuite par morceaux, au plus ms millisecondes par image, du centre de la carte vers
+les bords, et figé par paquets d'au moins 256 cases. `decorEnCours()` dit s'il en reste. Le décor obtenu est le même, pièce pour
+pièce (`node outils/essai-decor-progressif.mjs`, lancé par la CI : sur une carte de 60 × 50 cases, 3 s d'arrêt deviennent 70 ms,
+puis environ 190 images de 9 ms en médiane). Sans cet appel (ms = 0, par défaut), rien ne change : web_royaumes et web_power
+bâtissent leur décor d'un coup, comme avant. web_conquete l'active (6 ms) : changer de niveau de zoom n'arrête plus l'image.
+
+## 2.27.0 — 2026-11-23
+
+- Plus de vie sur le plateau (`vie.js`, tous les jeux), dans le style des autres figurines :
+  - voyageurs entre les villes : charrettes, cavaliers et piétons (baluchon, bâton) font l'aller et retour par la route, sur le
+    tracé du ruban (`passage()`), chacun sur sa droite ; un trajet par paire de villes voisines sur le réseau, 28 au plus, un à
+    trois voyageurs selon la longueur ; les piétons rentrent la nuit et sous la pluie ;
+  - troupeaux de moutons, leur berger et son chien qui fait le tour du troupeau, dans six autres prés (pas l'hiver, ni la nuit,
+    ni sous la pluie) ;
+  - barques qui remontent et descendent les rivières sur la courbe de l'eau, entre deux cascades (six au plus, pas sur l'eau gelée).
+  Nouveaux modèles : `cavalier`, `voyageur`, `berger`, `chien`.
+- Décor bâti plus vite (`toon.js`, tous les jeux) : `put()` ne refabrique plus une sphère ou un cône par défaut à chaque copie
+  (clone() de three.js), écrit les couleurs sans tableau intermédiaire (une conversion par teinte), tourne et pose la pièce en
+  une passe ; le contour ne grossit que les positions (son matériau ne lit pas les normales). Les sommets sont les mêmes
+  (`node outils/essai-toon.mjs`, lancé par la CI). Avec la 2.26.0, une reconstruction du plateau de web_conquete prend de 2 à
+  3,5 fois moins de temps qu'en 2.25.1.
+
+## 2.26.0 — 2026-11-23
+
+Construire une carte avec son état (`plateau.js`, tous les jeux) : `construire(carte, etat)` prend désormais l'état de la partie
+(facultatif, au format de `majEtat`) et ne bâtit le décor qu'une fois. Sans lui, l'appel à `majEtat()` qui suit d'habitude le
+rebâtissait aussitôt (le bâti, les routes et les territoires ne sont connus qu'avec l'état) : deux fois le temps de calcul à
+chaque nouvelle carte. web_conquete, qui rebâtit une fenêtre de la carte quand la vue change de niveau de zoom, s'arrête ainsi de
+35 à 60 % moins longtemps. `majEtat(etat, forcer)` : `forcer` rebâtit le décor même si rien n'a changé. Les jeux qui appellent
+`construire(carte)` seul ne changent pas.
+
+## 2.25.1 — 2026-11-23
+
+Arbres sur les routes (`plateau.js`, tous les jeux) : les arbres des forêts, les buissons, rochers, fleurs et cailloux des
+gisements, tirés au hasard dans la case, s'écartaient des rivières mais pas des routes, si bien qu'en forêt des arbres poussaient
+sur le ruban. `auHasard()` les écarte désormais du tracé des routes de la case (du point de passage au milieu de chaque bord relié,
+demi-largeur du ruban le plus large et une marge : `ECART_ROUTE`) ; une case de route a quatre essais de plus, tirés à part, pour
+garder sa forêt aussi dense (les arbres des autres cases ne bougent pas). Le tracé est désormais calculé à un seul endroit
+(`passage()` et `traceRoute()` de plateau.js, que routes.js dessine) ; `majEtat()` refait le décor quand une route relie
+autrement des cases déjà desservies. Essai sans navigateur : `node outils/essai-arbres-routes.mjs` (lancé par la CI).
+
+## 2.25.0 — 2026-11-21
+
+- Le vent dans les arbres (`plateau.js`, tous les jeux) : les sapins et les feuillus des forêts et des bosquets ploient dans le
+  sens du vent, en rafales décalées d'un arbre à l'autre, plus fort par grand vent (meteo.js donne `U.vent` et `U.dir`) ; le
+  pied reste fixe (attribut `souple` des sommets, que `fusion()` de toon.js conserve désormais). Les ombres restent immobiles.
+- Pièges du tower defense (`defense.js`) : `PIEGES` (pointes, boue, mine, barrage), leurs noms dans `STYLES[style].pieges`
+  et `piege(role, ere, { pop })`, cinq allures (chausse-trappes, fossé boueux, fosse à feu, abattis ; chevaux de frise, marais,
+  fougasse, gabions ; barbelés, tranchée inondée, mine, hérissons ; herse à clous, mousse collante, mine antichar, blocs de béton ;
+  champ de lames, champ de gravité, mine à impulsion, mur de force). Animations : les pointes jaillissent (`declencher`) et
+  s'émoussent (`usure`), la mine montre sa charge et son voyant tant qu'elle est armée (`arme`), la barricade tremble sous les
+  coups, penche quand elle faiblit et disparaît détruite (`vie`) ; boue qui bouillonne, roseaux, champs qui battent.
+- `batimentVille()` / `animerVille()` : les bâtiments de 1700 à 1816 ont leurs drapeaux, cheminées et fumées (`animerPose` de
+  monde.js) ; `oublierVille()` les retire.
+
+## 2.24.1 — 2026-11-21
+
+Hélices (`defense.js`) : elles tournaient trop vite (20 à 36 rad/s) et sautaient d'un quart de tour entre deux images, si bien
+qu'elles semblaient figées ou à l'envers. Les pales tournent désormais à une vitesse que l'œil suit (6 à 9 rad/s, les rotors du
+drone en sens alternés) et un disque translucide donne le flou de la rotation ; moyeux et pales plus épais pour l'hélicoptère et
+le drone ; les moteurs du zeppelin sortent du ballon, sur des bras, pour qu'on voie leurs hélices.
+
+## 2.24.0 — 2026-11-21
+
+`defense.js` refait dans le style du moteur, avec ses animations :
+- les tours deviennent de petits bâtiments : tour de guet gauloise au toit de chaume, onagre sur sa butte palissadée,
+  chaudron de poix sur son foyer, scorpion ; redoute crénelée et ses fusiliers en joue, bastion et canon de web_royaumes
+  (`canon()` de modeles.js), pompe à bras, grosse tour carrée et sa couleuvrine ; nid de mitrailleuse en sacs de sable, obusier,
+  pompe à vapeur, casemate et canon long ; tourelle double, lance-roquettes sur chenilles, camion lance-eau, rampe de missiles
+  et son radar ; tourelle laser, mortier à plasma, cristal cryogénique, canon électrique ; soldats aux coiffes de l'époque
+  (`tete()` de modeles.js, `homme()` d'antiques.js), fanions et torches selon le niveau ;
+- animations des tours : au tir (`tirer(t)`, qui rend la bouche et pose l'éclair et la fumée de poudre) recul des pièces, bras
+  de l'onagre, chaudron qui se renverse, levier de la pompe, mitrailleuse qui tremble, missile qui part et revient ; en continu
+  drapeaux au vent, flammes, fumée du chaudron et de la chaudière, radars, gyrophares, noyaux lumineux, cristal qui flotte ;
+  `tour(…, { pop: true })` sort de terre ;
+- les ennemis deviennent des troupes comme les armées du moteur (trois légionnaires, deux cavaliers, la tortue, trois fusiliers…) ;
+  `avancer(e, distance, dt)` : jambes et sabots au pas, roues qui tournent selon la distance, hélices, balancement ;
+  `abattre(e)` : la troupe s'effondre (les engins s'affaissent, les volants piquent) puis quitte la scène ; `toucher(e)` : elle tressaille ;
+- projectiles et effets : `suivreTir(p)` (traînée des roquettes, fumée de la poix), explosion avec onde au sol, éclaboussure
+  et ses gouttes, laser avec halo ;
+- `tour(role, ere, niveau)` et `ennemi(genre, ere)` prennent l'époque (ou, comme avant, un style).
+
+## 2.23.0 — 2026-11-21
+
+Nouvelle partie `defense` (`defense.js`, pour le tower defense web_defense ; maquette `maquettes/web_engine/defense.html`) :
+- `ERES` : quinze époques de l'Antiquité à 2035 (une tous les cinq niveaux du jeu), regroupées en cinq styles de dessin
+  (antique, poudre 1700 → 1816, guerres 1900 → 1946, moderne 1960 → 1990, futur 2005 → 2035), avec leur niveau de route et la
+  couleur des ennemis ; `STYLES` : les noms des tours et des ennemis, et le projectile de chaque tour ;
+- `tour(role, style, niveau)` : quatre rôles (rapide, zone, lent, loin) à trois niveaux (socle plus haut, fanion, cerclage doré),
+  avec une tête qui pivote vers sa cible et la bouche du tir ; archers, onagre, poix, scorpion → mousquetaires, canon, pompe à bras,
+  couleuvrine → mitrailleuse, obusier, pompe à vapeur, canon long → tourelle, lance-roquettes, canon à eau, missiles → laser,
+  plasma, rayon cryogénique, canon électrique ;
+- `ennemi(genre, style, couleur)` : fantassin, rapide, lourd, chef (de la tortue romaine et l'éléphant de guerre au méca géant ;
+  zeppelin, hélicoptère et drones volent, leurs hélices tournent) ;
+- `projectile(genre)`, effets `explosion`, `eclat`, `eclaboussure`, `rayon` (laser), `chute` ; `anneauPortee(r)`, `barreVie()` ;
+- `batimentVille(ere, coeur)` : la ville à défendre, faite des bâtiments existants (oppidum et huttes, citadelle et maisons de
+  l'époque, centre-ville et quartiers modernes), `animerVille()`.
+
 ## 2.22.0 — 2026-11-19
 
 Deux niveaux de route de plus (`routes.js`), un par époque : 4, routes impériales (Empire : larges, claires, bordées de

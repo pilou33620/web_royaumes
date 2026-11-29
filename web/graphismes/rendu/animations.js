@@ -4,10 +4,14 @@
 //
 //   const { mesh, boites } = maillageBatiment({ cle, epoque, couleur });
 //   const m = modele(animationsAncien(cle, epoque, boites, couleur), 1);   // posé au même endroit que le bâtiment
-import { lot, put, boite, cyl, sphere } from './toon.js';
-import { piece, oiseaux } from './modernes.js';
+// En qualité légère (scene.js), seules les deux premières lignes de la recette sont posées : moins de pièces mobiles à dessiner.
+// Un bâtiment en chantier, monté à mesure des travaux sous ses échafaudages, ouvriers au travail : maillageEnChantier({ cle, …, av }).
+import { THREE, qualite } from './scene.js';
+import { MAT, lot, put, boite, cyl, cone, sphere } from './toon.js';
+import { piece, oiseaux, modele } from './modernes.js';
+import { chantierVivant } from './chantiers.js';
 import { homme, cheval, trajet, poule, mouton, chariot, ane, poisson, flamme, pignon, feuDeCamp } from './antiques.js';
-import { fantassin, canon, tete, PALIERS } from './modeles.js';
+import { fantassin, canon, tete, PALIERS, PIECES_EMPIRE, maillageBatiment } from './modeles.js';
 import { fum } from './modernes.js';
 
 const K = .62;  // les gens et les bêtes à l'échelle des portes des bâtiments anciens
@@ -38,11 +42,12 @@ function placesLibres(boites, ecart = 1.7) {
 // ------------------------------------------------------------------ ce qu'on peut poser : chaque élément prend une ou plusieurs places libres
 const E = {
   /** Un artisan qui travaille : son outil (pioche, hache, marteau, houe…) bat la mesure. */
-  ouvrier(c, outil = FER, v = 3) {
-    const p = c.prendre(); if (!p) return;
+  ouvrier(c, outil = FER, v = 3) { const p = c.prendre(); if (p) E.ouvrierEn(c, p[0], Y, p[1], outil, v); },
+  /** Le même à une place donnée, à la hauteur y (échafaudage, pont d'un navire…). */
+  ouvrierEn(c, x, y, z, outil = FER, v = 3) {
     const P2 = petit(c.ex);
-    piece(c.L, P2, P => homme(P, 0, 0, { tunique: c.habit(), cheveux: c.cheveux() }), p[0], Y, p[1], 'glisse', 'y', 0, 1);  // immobile, mais à l'échelle
-    piece(c.L, P2, P => { put(P, boite(.8, .1, .1), BOIS, .4, 0, 0, 0, .03); put(P, boite(.22, .3, .26), outil, .82, 0, 0, 0, .04); }, p[0], Y + 1.35 * K, p[1], 'oscille', 'z', .6, v, p[0]);
+    piece(c.L, P2, P => homme(P, 0, 0, { tunique: c.habit(), cheveux: c.cheveux() }), x, y, z, 'glisse', 'y', 0, 1);  // immobile, mais à l'échelle
+    piece(c.L, P2, P => { put(P, boite(.8, .1, .1), BOIS, .4, 0, 0, 0, .03); put(P, boite(.22, .3, .26), outil, .82, 0, 0, 0, .04); }, x, y + 1.35 * K, z, 'oscille', 'z', .6, v, x);
   },
   /** Quelqu'un qui va chercher quelque chose (charge) et le rapporte : un aller-retour entre deux places. */
   porteur(c, charge, couleur = BOIS) {
@@ -109,7 +114,118 @@ const E = {
   },
   /** Des oiseaux qui tournent au-dessus du bâtiment. */
   oiseaux(c, h = 6, blancs = false) { oiseaux(c.L, c.ex, 0, 0, h, 2.6, 3, blancs ? 0xf6f6f1 : 0x3a3a3a, .6); },
+
+  // ---- l'empire (SPEC-EMPIRE) : ce qui bouge sur un bâtiment précis se pose aux points de PIECES_EMPIRE (modeles.js)
+  /** La coque du chantier naval qui se couvre de bordages rang après rang (planches, ou tôles à l'ère industrielle), puis repart de la carcasse ;
+   *  deux charpentiers au marteau sur l'échafaudage. Chaque rang est un 'chemin' immobile dont seule la visibilité change d'un tronçon à l'autre. */
+  bordages(c, duree = 24) {
+    const C = PIECES_EMPIRE.coque, n = 5, m = n + 2, col = c.ep === 'industrie' ? 0x48525a : 0x9a6a3a, L2 = (C.lg - 0.6) / 2;
+    const r = u => C.lr / 2 * (1 - (u * 2) ** 4 * .5) + .1;  // le bord des membrures (modeles.js), un peu en dehors
+    for (let k = 0; k < n; k++) {
+      const pts = [...Array(m)].map((_, i) => [C.x, C.y, C.z, i > k ? 1 : 0]);  // rang k : du tronçon k + 1 à la fin du cycle
+      piece(c.L, c.ex, P => {
+        if (k < n - 1) for (const s of [-1, 1]) {  // un rang de bordages : un pan droit au milieu, deux pans qui se resserrent vers les bouts
+          const y = .55 + k * .5, f = .56 + .44 * (y - .3) / (C.h - .3), pan = l => boite(l, .5, .14).rotateX(s * .3);  // les flancs s'évasent comme les membrures
+          put(P, pan(L2), col, 0, y, s * r(0) * f, 0, .03);
+          for (const e of [-1, 1]) { const x0 = e * L2 / 2, x1 = e * L2 * .9, z0 = s * r(.25) * f, z1 = s * r(.45) * f; put(P, pan(Math.hypot(x1 - x0, z1 - z0) + .1), col, (x0 + x1) / 2, y, (z0 + z1) / 2, -Math.atan2(z1 - z0, x1 - x0), .03); }
+        } else {  // la proue, le tableau arrière et la préceinte qui finissent la coque
+          const pr = cone(C.lr * .48, 1.8, 4); pr.rotateY(Math.PI / 4); pr.rotateZ(-Math.PI / 2); pr.scale(1, C.h / (C.lr * .68), 1);
+          put(P, pr, col, L2 * .9 + .85, C.h / 2 + .1, 0, 0, .05);
+          put(P, boite(.3, C.h, C.lr * .7), col, -L2 * .9 - .1, C.h / 2 + .1, 0, 0, .05);
+          for (const s of [-1, 1]) put(P, boite(L2 * 1.6, .18, .06), 0x2b2b2b, 0, C.h - .25, s * (r(0) + .08), 0, 0);
+        }
+      }, ...pts[0].slice(0, 3), 'chemin', pts, 1, 1 / duree, 0);
+    }
+    const ze = C.z + C.lr / 2 + .75, he = PIECES_EMPIRE.echafaud;
+    E.ouvrierEn(c, C.x - 1.8, he, ze, FER, 5); E.ouvrierEn(c, C.x + 1.4, he, ze, FER, 4);
+  },
+  /** Le balancier de la pompe de la cale sèche, qui va et vient (à bras, puis mené par la machine à vapeur). */
+  pompe(c) {
+    const [x, y, z] = PIECES_EMPIRE.pompe;
+    piece(c.L, c.ex, P => { put(P, boite(3.4, .22, .22), c.ep === 'industrie' ? 0x3a3f44 : BOIS, .3, 0, 0, 0, .04); put(P, boite(.1, 1.3, .1), FER, 1.3, -.65, 0, 0, 0); put(P, boite(.1, .8, .5), BOIS, -1.3, -.4, 0, 0, .02); }, x, y, z, 'oscille', 'z', .22, 2.2);
+    if (c.ep !== 'industrie') piece(c.L, petit(c.ex), P => homme(P, 0, 0, { tunique: c.habit(), cheveux: c.cheveux() }), x - 1.3, Y, z + .6, 'glisse', 'y', 0, 1);
+  },
+  /** Des cadets en rang par deux, à l'uniforme de l'époque, qui font le tour de la cour de l'école militaire. */
+  cadets(c) {
+    const P0 = PALIERS[PALIER[c.ep]], pts = PIECES_EMPIRE.cour.map(([x, z]) => [x, Y, z]);
+    trajet(c.L, petit(c.ex, .45), pts, 1 / 22, 0, P => {
+      const Q = lot(); for (let i = 0; i < 4; i++) for (const s of [-.65, .65]) fantassin(Q, P0, s, -i * 1.2, c.roy);
+      for (const g of [...Q.g, ...Q.o]) g.rotateY(Math.PI / 2);  // la colonne marche vers +x, comme ce que fait avancer un 'chemin'
+      P.g.push(...Q.g); P.o.push(...Q.o);
+    });
+  },
+  /** Le tambour qui bat la cadence devant le pavillon. */
+  tambour(c) {
+    const [x, z] = PIECES_EMPIRE.tambour, P0 = PALIERS[PALIER[c.ep]], k = .45;
+    piece(c.L, petit(c.ex, k), P => { fantassin(P, P0, 0, 0, c.roy); put(P, cyl(.45, .45, .5, 10), 0xf2efe6, 0, 1.2, .6, 0, .04); put(P, cyl(.47, .47, .1, 10), c.roy, 0, 1.45, .6, 0, 0); }, x, Y, z, 'glisse', 'y', 0, 1);
+    for (const dx of [-.2, .2]) piece(c.L, petit(c.ex, k), P => put(P, boite(.08, .08, .6), BOIS, 0, 0, .3, 0, 0), x + dx * k, Y + 1.8 * k, z + .2 * k, 'oscille', 'x', .5, 9, dx * 8);
+  },
+  /** Un étudiant en robe et bonnet carré qui sort du collège, traverse le cloître, entre à la bibliothèque, y reste un moment, puis revient. */
+  etudiants(c, k = 0) {
+    const [[ax, az], [bx, bz]] = PIECES_EMPIRE.portes;
+    const pts = [[ax, az, 0], [ax, az, 1], [ax, az + 1.2, 1], [2, -.4, 1], [2, bz + .3, 1], [bx, bz, 0], [bx, bz, 0], [bx, bz, 1], [2, bz + .3, 1], [2, -.4, 1], [ax, az + 1.2, 1]].map(([x, z, v]) => [x, Y, z, v]);
+    piece(c.L, petit(c.ex), P => robe(P, 0, [0x1f1f24, 0x2a2a44, 0x6a1f24][k % 3], 'carre'), ...pts[0].slice(0, 3), 'chemin', pts, 1, 1 / 26, k * .31);
+  },
+  /** La cloche du séminaire qui balance dans son clocher-mur. */
+  cloche(c) {
+    const [x, y, z] = PIECES_EMPIRE.cloche;
+    piece(c.L, c.ex, P => { put(P, boite(1.1, .14, .14), BOIS, 0, 0, 0, 0, .03); put(P, cyl(.18, .4, .65, 10), 0xc9a24a, 0, -.42, 0, 0, .05); put(P, sphere(.09, 0), 0x3a3a3a, 0, -.8, 0, 0, 0); }, x, y, z - .2, 'oscille', 'z', .3, 2.4);
+  },
+  /** Une procession de religieux, croix en tête, de la chapelle au jardin et retour. */
+  procession(c) {
+    const pts = PIECES_EMPIRE.procession.map(([x, z]) => [x, Y, z]);
+    trajet(c.L, petit(c.ex), pts, 1 / 30, 0, P => {
+      robe(P, 0, 0xe8e4d8, null, c.cheveux()); put(P, boite(.08, 2.6, .08), 0x8a6a3a, .3, 1.5, .3, 0, 0); put(P, boite(.08, .08, .6), 0xc9a24a, .3, 2.5, .3, 0, 0);
+      [0x1f1f1f, 0x5a3a24, 0x1f1f1f].forEach((h, i) => robe(P, -1 - i * .95, h, i === 1 ? 'capuche' : null, c.cheveux()));
+    });
+  },
+  /** Le feu du phare (le feu de bois en 1700) : halo de la lanterne et faisceaux tournants, lumineux la nuit (feuPhare de nuit.js, le même que
+   *  celui du bâtiment posé par animerPose : il n'est dessiné qu'une fois) ; les mouettes. */
+  faisceau(c) {
+    const F = PIECES_EMPIRE.phare, y = F.base + F.h[c.ep] + .9;
+    if (c.ep === 'ancien') flamme(c.L, c.ex, F.x, y + .3, F.z, 1.4);
+    c.ex?.feux?.push([F.x, c.ep === 'ancien' ? y + .2 : y, F.z, c.ep !== 'ancien']);
+    oiseaux(c.L, c.ex, F.x, F.z, y + 1.6, 3.4, 4, 0xf6f6f1, .5);
+  },
+  /** La charrette qui s'arrête devant la barrière de la douane, attend qu'elle s'ouvre, passe, puis repart ; le douanier (à la couleur du camp) s'avance vers elle pendant l'attente. */
+  douane(c, couleur = 0x8a6a42, T = PIECES_EMPIRE.barriere.T) {  // (le bras de la barrière, posé avec le bâtiment par animerPose, s'ouvre à ce rythme)
+    const B = PIECES_EMPIRE.barriere, z = B.z + .2, arret = B.x - 2.2;
+    // six tronçons d'égale durée : l'approche, deux d'attente, le passage, le départ, le retour caché
+    const pts = [[-7.4, 1], [arret, 1], [arret, 1], [arret, 1], [B.x + 2.6, 1], [7.4, 0]].map(([x, v]) => [x, Y, z, v]);
+    piece(c.L, petit(c.ex, K * .8), P => chariot(P, couleur), ...pts[0].slice(0, 3), 'chemin', pts, 1, 1 / T, 0);
+    piece(c.L, petit(c.ex), P => { homme(P, 0, 0, { tunique: c.roy, jambes: 0xf2efe6 }); put(P, boite(.62, .2, .3), 0x1f1f1f, 0, 1.92, 0, 0, .02); }, arret, Y, B.z - 1.5, 'glisse', 'z', .45, 2 * Math.PI / T, Math.PI / 2 - 2 * Math.PI * 2 / 6);  // au plus près au milieu de l'attente
+  },
+  /** Des travailleurs qui récoltent entre les rangs de la plantation (chapeau de paille, panier au côté) : la serpe des coupeurs de canne, la main des cueilleurs. */
+  recolte(c, culture = 'sucre', n = 3) {
+    const R = PIECES_EMPIRE.rangs, xs = [-4.4, -.6, 2.6, -2.4];
+    for (let i = 0; i < n; i++) {
+      const the = culture === 'the', z = the ? R[i + 1] + .5 : R[i] + .75, y = the ? PIECES_EMPIRE.terrasse(R[i + 1]) : Y, x = xs[i];
+      piece(c.L, petit(c.ex), P => { homme(P, 0, 0, { tunique: [0xf2efe6, 0xd9c9a0, 0xc96a3a, 0x6a8ab0][i % 4], cheveux: c.cheveux() }); put(P, cone(.55, .3, 8), PAILLE, 0, 1.98, 0, 0, .03); put(P, cyl(.3, .22, .45, 8), 0xb08a3e, -.35, 1, .1, 0, .03); }, x, y, z, 'glisse', 'y', 0, 1);
+      if (culture === 'sucre') piece(c.L, petit(c.ex), P => { put(P, boite(.5, .1, .1), BOIS, .25, 0, 0, 0, .02); put(P, boite(.45, .22, .06), 0xd9d9d9, .7, 0, 0, 0, .02); }, x, y + 1.3 * K, z, 'oscille', 'z', .7, 3.2, i);
+      else piece(c.L, petit(c.ex), P => put(P, boite(.55, .14, .14), 0xf0c9a0, .28, 0, 0, 0, .02), x, y + 1.2 * K, z, 'oscille', 'z', .5, 2.2, i * 1.3);
+    }
+  },
+  /** Le moulin à sucre : une mule tourne au bout du bras du manège ; à l'ère industrielle, le volant de la machine à vapeur. */
+  moulinSucre(c) {
+    const [x, z] = PIECES_EMPIRE.manege;
+    if (c.ep === 'industrie') { piece(c.L, c.ex, P => { const r = cyl(1.3, 1.3, .25, 14); r.rotateX(Math.PI / 2); put(P, r, 0x3a3f44, 0, 0, 0, 0, .06); for (const a of [0, Math.PI / 2]) put(P, boite(2.4, .3, .3).rotateZ(a), 0x5a6066, 0, 0, .16, 0, 0); }, x, 1.7, z + 1.4, 'tourne', 'z', 1, 1.6); return; }
+    piece(c.L, c.ex, P => {
+      put(P, boite(2.3, .16, .16), BOIS, 1.15, 0, 0, 0, .03);
+      const Q = lot(); ane(Q, 0, 0);
+      for (const g of [...Q.g, ...Q.o]) g.rotateY(Math.PI / 2).scale(K, K, K).translate(1.95, Y - 1.5, 0);  // tournée vers où le bras l'emmène
+      P.g.push(...Q.g); P.o.push(...Q.o);
+    }, x, 1.5, z, 'tourne', 'y', 1, .5);
+    E.ouvrierEn(c, x - .8, Y, z + .7, BOIS, 2);
+  },
 };
+/** Un personnage en robe longue (étudiant, religieux) en (x, 0) ; coiffe : 'carre' (bonnet d'étudiant), 'capuche', ou rien (les cheveux). */
+function robe(P, x, couleur, coiffe, cheveux = 0x4a3322) {
+  put(P, cyl(.28, .5, 1.4, 8), couleur, x, .72, 0, 0, .05);
+  put(P, sphere(.24, 1), 0xf0c9a0, x, 1.62, 0, 0, .05);
+  if (coiffe === 'carre') { put(P, cyl(.21, .21, .14, 8), 0x1f1f1f, x, 1.8, 0, 0, 0); put(P, boite(.54, .05, .54), 0x1f1f1f, x, 1.89, 0, 0, .02); }
+  else if (coiffe === 'capuche') put(P, sphere(.3, 1).scale(1, .9, 1), couleur, x - .06, 1.66, 0, 0, .03);
+  else put(P, sphere(.25, 1).scale(1, .7, 1), cheveux, x - .04, 1.71, 0, 0, 0);
+}
 
 // ------------------------------------------------------------------ la recette de chaque bâtiment
 const VILLE = [['passants'], ['passants'], ['poules', 2]];
@@ -141,6 +257,21 @@ const RECETTES = {
   haras: [['betes', 'cheval', 3], ['passants', 2]], arsenal: [['soldats', 3], ['charrette', 0x6b4a2b], ['porteur', 'caisse', 0x6b4a2b]],
   tour: [['soldats', 2], ['passants', 2]], remparts: [['soldats', 3], ['soldats', 2]], citadelle: [['soldats', 4], ['soldats', 2], ['charrette', 0x6b4a2b]],
   colonie: [['porteur', 'caisse', 0x8a6a42], ['passants'], ['charrette']], hotel: [['passants'], ['passants'], ['charrette', 0x2a3a5a, true], ['soldats', 2]],
+  // l'empire (SPEC-EMPIRE)
+  chantier_naval: [['bordages'], ['ouvrier', FER, 5], ['porteur', 'bois', 0xc9a06a], ['porteur', 'bois', 0xc9a06a], ['oiseaux', 8, true]],
+  cale_seche: [['pompe'], ['ouvrierEn', -2.6, PIECES_EMPIRE.pont, -.4, FER, 5], ['ouvrierEn', 1.6, PIECES_EMPIRE.pont, -.8, FER, 4], ['porteur', 'tonneau', 0x8a5a2a], ['oiseaux', 8, true]],
+  ecole_militaire: [['cadets'], ['tambour'], ['soldats', 1], ['passants', 2]],
+  universite: [['etudiants', 0], ['etudiants', 1], ['etudiants', 2], ['passants', 2], ['oiseaux', 8]],
+  seminaire: [['cloche'], ['procession'], ['ouvrier', BOIS, 2], ['oiseaux', 9]],
+  phare: [['faisceau'], ['passants', 2]],
+  douane: [['douane'], ['porteur', 'caisse', 0x8a6a42], ['porteur', 'sac']],
+  plantation_sucre: [['moulinSucre'], ['recolte', 'sucre'], ['porteur', 'panier'], ['charrette', 0x9fc94a]],
+  plantation_tabac: [['recolte', 'tabac'], ['porteur', 'panier'], ['charrette', 0x8a5a2a]],
+  plantation_cafe: [['recolte', 'cafe'], ['porteur', 'sac'], ['charrette', 0xa0402a]],
+  plantation_coton: [['recolte', 'coton'], ['porteur', 'ballot', 0xf2efe6], ['charrette', 0xf2efe6]],
+  plantation_the: [['recolte', 'the'], ['porteur', 'panier'], ['charrette', 0x5fae3e]],
+  plantation_epices: [['recolte', 'epices'], ['porteur', 'panier'], ['charrette', 0xb8322a]],
+  plantation_indigo: [['recolte', 'indigo'], ['porteur', 'ballot', 0x2a3a8a], ['charrette', 0x2a3a8a]],
 };
 
 /** Le dessin (L, ex) des animations d'un bâtiment ancien, pour modele() : rien d'immobile, que des pièces mobiles posées dans ses espaces libres.
@@ -150,10 +281,55 @@ export function animationsAncien(cle, epoque = 'ancien', boites = [], couleur = 
     const libres = placesLibres(boites), habits = HABITS[epoque] || HABITS.ancien;
     let h = 0, n = 0;
     const c = { L, ex, ep: epoque, roy: couleur, prendre: () => libres.shift(), habit: () => habits[h++ % habits.length], cheveux: () => CHEVEUX[(h * 3) % CHEVEUX.length], n: () => n++ };
-    for (const [quoi, ...args] of RECETTES[cle] || VILLE) E[quoi](c, ...args);
+    const recette = RECETTES[cle] || VILLE;
+    for (const [quoi, ...args] of qualite.niveau === 'leger' ? recette.slice(0, 2) : recette) E[quoi](c, ...args);
   };
 }
 export { RECETTES };
+
+// ------------------------------------------------------------------ un bâtiment ancien en chantier
+/** Une géométrie du bâtiment (non indexée : position, normale, couleur) coupée à la hauteur h : ce qui dépasse est rabattu à h, ce qui est
+ *  tout entier au-dessus disparaît (toits, flèches, lanternes) ; il reste des murs ouverts en haut, comme montés rang par rang. */
+function couper(geo, h) {
+  const A = ['position', 'normal', 'color'].map(k => geo.attributes[k].array), B = A.map(() => []), P = A[0];
+  for (let i = 0; i < P.length; i += 9) {
+    if (Math.min(P[i + 1], P[i + 4], P[i + 7]) > h) continue;
+    for (let j = i; j < i + 9; j++) { B[0].push((j - i) % 3 === 1 ? Math.min(P[j], h) : P[j]); B[1].push(A[1][j]); B[2].push(A[2][j]); }
+  }
+  const g = new THREE.BufferGeometry();
+  ['position', 'normal', 'color'].forEach((k, i) => g.setAttribute(k, new THREE.Float32BufferAttribute(B[i], 3)));
+  return g;
+}
+/** Un bâtiment ancien (modeles.js, n'importe quelle clé) en chantier : monté jusqu'à la part av des travaux (0 : les fondations, 1 : fini),
+ *  sous un échafaudage de bois qui monte avec lui, avec un maçon, un manœuvre, un porteur et la chèvre de levage (chantierVivant de chantiers.js).
+ *  Rend un modèle de modele() (modernes.js) : à poser, puis animer(m) ; à jeter (toon.js) quand on l'enlève (ses géométries lui sont propres).
+ *    const m = maillageEnChantier({ cle: 'universite', couleur, epoque: 'empire', av: 0.4 });
+ *    m.groupe.position.set(x, y, z); scene.add(m.groupe); animer(m); */
+export function maillageEnChantier({ cle, couleur = '#2f5fa8', epoque = 'ancien', saison = 2, neige = 0, av = 0.5 }) {
+  av = Math.max(0, Math.min(1, av));
+  const { mesh, boites } = maillageBatiment({ cle, couleur, epoque, saison, neige });
+  const [pieces, contours] = mesh.children.map(m => m.geometry);
+  // le corps du bâtiment : les pièces larges (mâts, cheminées et fanions ne comptent pas), dans la case ; l'échafaudage l'entoure
+  const corps = boites.filter(b => (b[1] - b[0]) * (b[3] - b[2]) > 2 && Math.abs(b[0] + b[1]) < 15 && Math.abs(b[2] + b[3]) < 15);
+  const H = Math.max(1, ...corps.map(b => b[4])), h = 0.35 + av * (H - 0.35), hautes = corps.filter(b => b[4] > H * 0.4);
+  const x0 = Math.min(...hautes.map(b => b[0]), -1.5), x1 = Math.max(...hautes.map(b => b[1]), 1.5), z0 = Math.min(...hautes.map(b => b[2]), -1.5), z1 = Math.max(...hautes.map(b => b[3]), 1.5);
+  const cx = Math.max(-2, Math.min(2, (x0 + x1) / 2)), cz = Math.max(-2, Math.min(2, (z0 + z1) / 2)), w = Math.min(9, x1 - x0 + 0.6), d = Math.min(8, z1 - z0 + 0.6);
+  const m = modele((L, ex) => {
+    L.g.push(couper(pieces, h)); if (contours) L.o.push(couper(contours, h));
+    const E2 = { pieces: [] }, L2 = lot();
+    chantierVivant(av, { w, d, haut: H, ancien: true })(L2, E2);
+    for (const g of [...L2.g, ...L2.o]) g.translate(cx, 0.25, cz);
+    L.g.push(...L2.g); L.o.push(...L2.o);
+    for (const p of E2.pieces) {
+      p.pos = [p.pos[0] + cx, p.pos[1] + 0.25, p.pos[2] + cz];
+      if (p.a === 'chemin') p.axe = p.axe.map(([x, y, z, v]) => [x + cx, y + 0.25, z + cz, v]);
+      ex.pieces.push(p);
+    }
+  });
+  m.groupe.children[0].material = MAT_CHANTIER;  // les murs ouverts en haut : leur face intérieure se voit
+  return m;
+}
+const MAT_CHANTIER = MAT.clone(); MAT_CHANTIER.side = THREE.DoubleSide;
 
 // ------------------------------------------------------------------ le bivouac : une armée au repos, hors des rangs (mêmes soldats que maillageArmee)
 const PEAU = 0xf0c9a0, BLANC = 0xf2efe6;
