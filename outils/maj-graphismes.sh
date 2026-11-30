@@ -18,6 +18,7 @@ if [ "${1:-}" = "--verifier" ]; then
   else echo "$DEST/ diffère de web_engine_3D ($COMMIT) : modifiez les graphismes dans web_engine_3D, puis lancez outils/maj-graphismes.sh" >&2; exit 1; fi
 else
   git -C "$TMP/web_engine_3D" checkout -q "${1:-main}"
+  [ -d "$TMP/web_engine_3D/lib" ] || { echo "web_engine_3D (${1:-main}) n'a pas de lib/ : $DEST/ n'est pas touché" >&2; exit 1; }
   rm -rf "$DEST"; cp -r "$TMP/web_engine_3D/lib" "$DEST"
   printf '{\n  "version": "%s",\n  "commit": "%s",\n  "depot": "%s"\n}\n' "$(cat "$DEST/VERSION")" "$(git -C "$TMP/web_engine_3D" rev-parse HEAD)" "${DEPOT%.git}" > "$DEST/VERSION.json"
   # rien de neuf dans la bibliothèque (seul le commit change) : on garde ce qui est en place

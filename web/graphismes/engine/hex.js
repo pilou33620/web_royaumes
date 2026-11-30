@@ -109,3 +109,20 @@ export class HexGrid {
     return null;
   }
 }
+
+/** Grille rectangulaire de l × h cases en lignes décalées (les lignes impaires d'une demi-case vers +x), la case (0, 0) à
+ *  l'origine : la cellule i est la case i = ligne × l + colonne (cartes des jeux). Mêmes méthodes que HexGrid ; cx, cz : le centre
+ *  de la carte (le moteur s'y règle : eau, brouillard de guerre, nuages, horizon, caméra) ; chaque cellule a aussi col et row. */
+export function rectGrid(l, h, seed = 'carte') {
+  const g = Object.create(HexGrid.prototype);
+  g.cells = []; g.map = new Map(); g.seed = seed; g.volcano = null;
+  for (let row = 0; row < h; row++) for (let col = 0; col < l; col++) {
+    const q = col - ((row - (row & 1)) >> 1), { x, z } = hexToWorld(q, row);
+    const cell = { q, r: row, col, row, i: g.cells.length, x, z, h: 0, biome: 'grass', temp: 0.5, moist: 0.5 };
+    g.cells.push(cell); g.map.set(key(q, row), cell);
+  }
+  for (const c of g.cells) c.n = DIRS.map(([dq, dr]) => g.get(c.q + dq, c.r + dr) || null);
+  g.cx = SQRT3 * (l - 0.5) / 2; g.cz = 0.75 * (h - 1);
+  g.extent = Math.max(SQRT3 * l, 1.5 * h) / 2 + 1.5;
+  return g;
+}

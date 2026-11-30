@@ -121,6 +121,22 @@ function kinds() {
 function shift(g, x, y, z) { g.translate(x, y, z); return g; }
 function fromTrisV(list) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(list.flat(), 3)); return g; }
 
+// ── Saisons : la couleur et la taille du feuillage d'une plante (feuillus, buissons, herbes, fleurs ; les conifères ne changent pas)
+const AUTOMNE = [0xd9822b, 0xc9a13a, 0xb5562a, 0xe0b040, 0x9a6a2a, 0x7fa03a];
+const PRINTEMPS = [0xa8d860, 0x9fd35a, 0xb5e070, 0xf2b5cf, 0xffffff];
+const FEUILLUS = new Set(['round', 'bush', 'fbush']), FLEURS = new Set(['tulip', 'lilyf', 'flower']);
+const pseudo = (it) => { const v = Math.sin(it.dx * 127.1 + it.dz * 311.7 + it.s * 74.7) * 43758.5453; return v - Math.floor(v); };
+function saisonne(kind, it, s) {
+  if (s === 2) return [it.color, 1];
+  const h = pseudo(it);
+  if (FLEURS.has(kind)) return [it.color, s === 1 ? 1.15 : s === 3 ? 0.5 : 0];   // fanées l'hiver, rares à l'automne
+  if (kind === 'tuft' || kind === 'reed') return [s === 0 ? 0xb5a878 : s === 3 ? 0xc4ad62 : 0xb8e060, s === 0 ? 0.7 : 1];
+  if (!FEUILLUS.has(kind)) return [it.color, 1];
+  if (s === 0) return [0x8a7a66, 0.45];   // branches nues
+  if (s === 3) return [AUTOMNE[Math.floor(h * AUTOMNE.length)], 1];
+  return [h < 0.18 ? PRINTEMPS[3 + (h < 0.07 ? 1 : 0)] : PRINTEMPS[Math.floor(h * 3)], 1];   // quelques arbres en fleurs
+}
+
 export class Vegetation {
   constructor(engine) {
     this.e = engine;
@@ -131,10 +147,14 @@ export class Vegetation {
     this.meshes = {};
     this.trunkMat = surfaceMaterial({ snow: false });
     this.scale = 1; // facteur de taille de toute la végétation (un jeu aux bâtiments plus petits la réduit)
+    this.season = 2; // 0 hiver (feuillus nus, fleurs fanées), 1 printemps (vert tendre, arbres en fleurs), 2 été, 3 automne (feuillages roux)
   }
 
   clear() { this.items = []; }
   clearCell(cell) { this.items = this.items.filter(it => it.cell !== cell); }
+
+  /** La saison (0 hiver … 3 automne) : couleurs et feuillages changent, sans replanter. */
+  setSeason(s) { if (s === this.season) return; this.season = s; this.rebuild(); }
 
   add(kind, cell, dx, dz, s, ry, color) { this.items.push({ kind, cell, dx, dz, s, ry, color }); }
 
@@ -180,6 +200,7 @@ export class Vegetation {
       case 'snow': if (rng() < 0.35) put('pine', PALETTE.pine, N(1, 3), 0.7, 1.2); if (rng() < 0.15) put('rock', PALETTE.rock, 1); break;
       case 'rock': put('rock', PALETTE.rock, N(1, 3), 0.7, 1.6); if (rng() < 0.45) put('pine', PALETTE.pine, N(1, 2)); if (rng() < 0.4) put('bush', PALETTE.bush, 1); break;
       case 'volcanic': if (rng() < 0.6) put('rock', PALETTE.rockDark, N(1, 3), 0.7, 1.5); break;
+      case 'swamp': put('reed', PALETTE.dry.concat(PALETTE.tuft), N(2, 4), 0.8, 1.3, 0.14); put('cattail', [0xffffff], N(1, 2), 0.8, 1.2, 0.16); put('tuft', PALETTE.tuft, N(2, 4), 1, 1.4, 0.1); if (rng() < 0.4) put('bush', PALETTE.bush, 1); break;
       case 'marsh': put('lily', [0x5f9e3a, 0x77b043, 0x4f8f3a], N(2, 4), 0.6, 1.3, 0.16); if (rng() < 0.5) put('lilyf', [0xffffff], N(1, 2), 0.8, 1.2, 0.16); put('reed', PALETTE.dry.concat(PALETTE.tuft), N(1, 3), 0.8, 1.3, 0.14); if (rng() < 0.5) put('cattail', [0xffffff], 1, 0.9, 1.2); if (rng() < 0.35) put('pitcher', [0xffffff], 1, 0.9, 1.3); break;
       case 'reef': put('coral', PALETTE.coral, N(4, 7), 1.0, 1.7, 0.2); if (rng() < 0.4) put('reed', PALETTE.weed, N(1, 3), 0.8, 1.3, 0.14); break;
       case 'shallow': if (rng() < 0.25) put('reed', PALETTE.weed, N(1, 3), 0.8, 1.2, 0.14); if (c.temp > 0.55 && rng() < 0.2) put('coral', PALETTE.coral, N(1, 2), 0.6, 1.1); break;
@@ -224,11 +245,13 @@ export class Vegetation {
         p.set(c.x + it.dx, y, c.z + it.dz);
         q.setFromAxisAngle(up, it.ry);
         // Coraux toujours sous la surface
+        const [hex, k] = saisonne(kind, it, this.season);
         sc.setScalar((kind === 'coral' && c.h < 0 ? Math.min(it.s, Math.max(0.35, (-c.h - 0.06) / 0.3)) : it.s) * this.scale);
         m4.compose(p, q, sc);
-        ms.crown.setMatrixAt(i, m4);
-        ms.crown.setColorAt(i, col.setHex(it.color));
         if (ms.trunk) ms.trunk.setMatrixAt(i, m4);
+        if (k !== 1) { sc.multiplyScalar(k); m4.compose(p, q, sc); }
+        ms.crown.setMatrixAt(i, m4);
+        ms.crown.setColorAt(i, col.setHex(hex));
       });
       ms.crown.count = list.length;
       ms.crown.instanceMatrix.needsUpdate = true;

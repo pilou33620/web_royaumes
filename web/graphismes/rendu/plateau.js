@@ -5,9 +5,9 @@
 // des territoires et les surbrillances.
 // Carte (C) : celle de web_engine (l, h, terrain, riviere, fertile, arbres, foret, gisement, rivieres, et facultatifs bras, biome).
 // Terrain : 0 mer, 1 haut-fond, 2 lac, 3 sable, 4 plaine, 5 colline, 6 montagne.
-import { THREE, scene, geo, posCase, voisin, hache, caseA, chaqueImage, moteur, MER, SQ3 } from './scene.js';
+import { THREE, scene, geo, posCase, voisin, hache, caseA, chaqueImage, moteur, MER } from './scene.js';
 import { toon, put, fige, lot, cyl, cone, sphere, boite, jeter, MAT } from './toon.js';
-import { HexGrid, DIRS, key } from '../engine/hex.js';
+import { rectGrid } from '../engine/hex.js';
 import { U as U3 } from '../engine/shared.js';
 
 /** Gardé pour compatibilité (anciens shaders) : t et vent servent à l'animation, gel suit geler(). */
@@ -55,21 +55,9 @@ function deduireBiome(i) {
   return null;
 }
 
-// ------------------------------------------------------------------ la carte du jeu en grille du moteur (hauteurs et biomes)
-/** La grille du moteur (HexGrid) sur le rectangle des cases de web_engine : la cellule i est la case i. */
-function grilleDe(C) {
-  const g = Object.create(HexGrid.prototype), N = C.l * C.h;
-  g.cells = []; g.map = new Map(); g.seed = 'jeu:' + C.l + 'x' + C.h; g.volcano = null;
-  for (let i = 0; i < N; i++) {
-    const { x, z, c, r } = posCase(i), q = c - ((r - (r & 1)) >> 1);
-    const cell = { q, r, i, x, z, h: 0, biome: 'grass', temp: 0.5, moist: 0.5 };
-    g.cells.push(cell); g.map.set(key(q, r), cell);
-  }
-  for (const c of g.cells) c.n = DIRS.map(([dq, dr]) => g.get(c.q + dq, c.r + dr) || null);
-  g.cx = SQ3 * (C.l - 0.5) / 2; g.cz = 0.75 * (C.h - 1);
-  g.extent = Math.max(SQ3 * C.l, 1.5 * C.h) / 2 + 1.5;
-  return g;
-}
+// ------------------------------------------------------------------ la carte du jeu en grille du moteur (rectGrid : la cellule i est la case i)
+/** Le dessus d'une montagne (repère de web_engine) : web_power y pose ses ouvrages à cette hauteur (TERR.montagne.h = 9,7). */
+export const MONTAGNE = 0.97;
 /** Hauteur (repère du moteur) et biome du moteur de chaque case. La mer se creuse en s'éloignant des côtes. */
 function relief() {
   const N = C.l * C.h, loin = new Array(N).fill(99), file = [];
@@ -77,16 +65,16 @@ function relief() {
   for (let k = 0; k < file.length; k++) { const i = file[k]; for (let d = 0; d < 6; d++) { const n = voisin(i, d); if (n >= 0 && loin[n] > loin[i] + 1) { loin[n] = loin[i] + 1; file.push(n); } } }
   for (let i = 0; i < N; i++) {
     const c = grille.cells[i], t = C.terrain[i], b = BIO[i], bati = E.bati.has(i);
-    c.building = null; c.road = E.routes.has(i); c.reserve = bati || degage(i) || !!C.riviere[i] || champ(i); c.ice = false;
+    c.building = null; c.road = E.routes.has(i); c.reserve = bati || degage(i) || !!C.riviere[i] || champ(i); c.ice = false; c.lake = t === 2;
     if (t === 0) { c.h = -Math.min(1.6, 0.3 + 0.3 * loin[i]); c.biome = c.h > -0.5 ? 'shallow' : 'deep'; }
     else if (t === 1 || t === 2) { c.h = -0.29; c.biome = 'shallow'; }
     else if (t === 3) { c.h = 0.14; c.biome = b === 'desert' ? 'desert' : 'beach'; }
-    else if (t === 6) { c.h = 0.61; c.biome = 'rock'; } // (0,46 dans le repère de web_engine, comme avant : les jeux y posent leurs ouvrages)
+    else if (t === 6) { c.h = MONTAGNE - MER; c.biome = 'rock'; }
     else {
       c.h = t === 5 ? 0.42 : 0.14;
-      c.biome = b === 'marais' ? 'meadow' : b === 'toundra' ? 'tundra' : b === 'desert' ? 'desert' : E.foret[i] ? 'forest' : E.arbres[i] > 0 ? 'meadow' : 'grass';
+      c.biome = b === 'marais' ? 'swamp' : b === 'toundra' ? 'tundra' : b === 'desert' ? 'desert' : E.foret[i] ? 'forest' : E.arbres[i] > 0 ? 'meadow' : 'grass';
     }
-    c.temp = c.biome === 'snow' || c.biome === 'tundra' ? 0.25 : 0.5;
+    c.temp = c.lake ? 0.1 : c.biome === 'snow' || c.biome === 'tundra' ? 0.25 : 0.5;  // (lac froid : il gèle en entier)
     H[i] = c.h + MER;
   }
 }
@@ -95,14 +83,9 @@ function relief() {
 /** Le matériau du sol (les piliers du moteur, couleurs par sommet) : un jeu le teinte (vues de web_power) ; la végétation suit.
  *  MAT_BERGE : les berges de sable des rivières (boue.js) ; MAT_RIV : l'eau des rivières. */
 export const MAT_SOL = e.terrain.material;
-export const MAT_BERGE = MAT.clone();
-const RIV = new THREE.Color(0x46a9dd), RIV_HIVER = new THREE.Color(0xbfe4f5), RIV_GEL = new THREE.Color(0xeaf3f7), RIV_CRUE = new THREE.Color(0x8f8460), RIV_SALE = new THREE.Color(0x6f7f45);
-const matRiv = toon(0x46a9dd, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+export const MAT_BERGE = e.rivers.bankMat, MAT_RIV = e.rivers.waterMat;
 const matBras = toon(0x3fa6dc, { transparent: true, opacity: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-export { matRiv as MAT_RIV };
-function teinterEaux() {
-  matRiv.color.copy(RIV).lerp(RIV_HIVER, Math.max(gel, saison === 0 ? neige : 0)).lerp(RIV_GEL, gel * 0.6).lerp(RIV_CRUE, crue * 0.7).lerp(RIV_SALE, sale * 0.65);
-}
+const teinterEaux = () => e.rivers.setTint({ flood: crue, dirty: sale, ice: gel, winter: saison === 0 ? neige : 0 });
 
 // ------------------------------------------------------------------ construction
 /** Construit le plateau d'une carte ; etat (facultatif, comme pour majEtat) : l'état de la partie, pris dès la construction. */
@@ -112,7 +95,7 @@ export function construire(carteServeur, etat) {
   const N = C.l * C.h;
   H = new Array(N).fill(0); BIO = new Array(N).fill(null);
   E = { arbres: C.arbres.slice(), foret: C.foret.slice(), bati: new Set(), routes: new Set(), traces: new Map(), sigRoutes: '', forts: new Set() };
-  grille = grilleDe(C);
+  grille = rectGrid(C.l, C.h, 'jeu:' + C.l + 'x' + C.h);
   e.grid = grille;
   for (let i = 0; i < N; i++) BIO[i] = deduireBiome(i);
   relief();
@@ -133,21 +116,26 @@ export const casesSimples = () => simple;
 export function decorProgressif() {}
 export const decorEnCours = () => false;
 
+const HALO = new THREE.Color(1.0, 0.68, 0.36);
 function rebatir() {
   for (const f of familles) jeter(f);
   simple = simpleVoulu;
   const N = C.l * C.h;
   for (let i = 0; i < N; i++) BIO[i] = deduireBiome(i);
   relief();
+  e.terrain.season = e.vegetation.season = saison;
   e.terrain.rebuildPillars();
   e.vegetation.populate(grille, grille.seed);
-  const RS = lot(), RE = lot(), BF = lot(), BE = lot(), DE = lot();
-  rivieres(RS, RE);
+  e.rivers.build(C.rivieres || []);
+  rivPts = new Map([...e.rivers.points()].map(([i, l]) => [i, l.slice()]));
+  cascades = e.rivers.falls.map(f => ({ x: f.x, y: f.y + MER, z: f.z }));
+  e.lights.setExtra([...E.bati].map(i => { const c = grille.cells[i]; return { x: c.x, y: c.h + 0.03, z: c.z, r: 0.75, c: HALO, k: 0.7 }; }));
+  const BF = lot(), BE = lot(), DE = lot();
   bras(BF, BE);
   for (let i = 0; i < N; i++) decor(DE, i);
   const eauBras = fige(BE, groupe, matBras);
   for (const m of eauBras.children) { m.castShadow = false; m.renderOrder = -1; }
-  familles = [fige(RS, groupe, MAT_BERGE), fige(RE, groupe, matRiv), fige(BF, groupe, MAT), eauBras, fige(DE, groupe, MAT)];
+  familles = [fige(BF, groupe, MAT), eauBras, fige(DE, groupe, MAT)];
   teinterEaux();
 }
 
@@ -256,30 +244,6 @@ export function ruban(pts, larg, y = 0) {
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   return g;
 }
-function rivieres(RS, RE) {
-  rivPts = new Map(); cascades = [];
-  const sable = saison === 0 && neige > 0.3 ? 0xe8ecef : 0xdccf96;
-  const niveau = i => Math.max(H[i], MER);
-  for (const ch of C.rivieres || []) ch.forEach((i, n) => {
-    if (!TERRE(C.terrain[i])) return;
-    const k = posCase(i), av = ch[n - 1], ap = ch[n + 1];
-    const milieu = j => { const q = posCase(j); return [(k.x + q.x) / 2, (k.z + q.z) / 2]; };
-    const A = av != null ? milieu(av) : [k.x + 0.2, k.z - 0.2], B = ap != null ? milieu(ap) : [k.x - 0.15, k.z + 0.15];
-    const M = [k.x + (hache(k.c, k.r, 5) - 0.5) * 0.4, k.z + (hache(k.c, k.r, 6) - 0.5) * 0.4], pts = [];
-    for (let s = 0; s <= 12; s++) { const t = s / 12; pts.push([(1 - t) ** 2 * A[0] + 2 * t * (1 - t) * M[0] + t * t * B[0], (1 - t) ** 2 * A[1] + 2 * t * (1 - t) * M[1] + t * t * B[1]]); }
-    if (!rivPts.has(i)) rivPts.set(i, []);
-    rivPts.get(i).push(...pts);
-    const w = av != null ? 0.19 : 0.12;
-    p(RS, ruban(pts, w + 0.11, H[i] + 0.006), sable, 0, 0, 0);
-    p(RE, ruban(pts, w, H[i] + 0.012), 0xffffff, 0, 0, 0);
-    // une cascade quand la case suivante est plus basse (ou la mer)
-    if (ap != null && niveau(ap) < H[i] - 0.05) {
-      const q = posCase(ap), dh = H[i] - niveau(ap);
-      p(RE, boite(0.03, dh, 2 * w), 0xffffff, B[0], niveau(ap) + dh / 2 + 0.012, B[1], -Math.atan2(q.z - k.z, q.x - k.x));
-      cascades.push({ x: B[0], y: niveau(ap) + 0.02, z: B[1] });
-    }
-  });
-}
 // bras de mer : un ruban d'eau de mer d'une case à l'autre, étroit au fond et large à l'embouchure, sur un fond de sable
 const BRAS_FOND = 0.1, BRAS_BOUCHE = 0.44, BRAS_MER = 0.62;
 function bras(BF, BE) {
@@ -329,7 +293,7 @@ export function teinterRivieres(c, s) { crue = c; sale = s; teinterEaux(); }
 /** La sécheresse : 0, 1 (champs jaunis, sol sec), 2 (champs grillés) ou 3 (champs vides : la famine). */
 export function secher(v) { v = v | 0; if (v === sec) return; sec = v; if (C) rebatir(); }
 /** Le gel (0 à 1) : l'eau des rivières pâlit puis blanchit, les lacs et la mer prennent la glace du moteur. */
-export function geler(v) { gel = U.gel.value = Math.max(0, Math.min(1, v || 0)); teinterEaux(); }
+export function geler(v) { const g = Math.max(0, Math.min(1, v || 0)); U.gel.value = g; if (g === gel) return; gel = g; teinterEaux(); }
 
 /** Saison (0 hiver… 3 automne) et neige au sol (0 à 1). */
 export function majSaison(s, n) {
@@ -448,9 +412,7 @@ export function trace(cases) {
   points.instanceMatrix.needsUpdate = true;
 }
 
-// ------------------------------------------------------------------ chaque image : saison et teinte de la végétation, neige, gel et sécheresse du jeu
-const TEINTES = [0xb9b2a0, 0xd8f0b0, 0xffffff, 0xffb070].map(c => new THREE.Color(c)); // hiver (arbres nus), printemps, été, automne
-const _t = new THREE.Color();
+// ------------------------------------------------------------------ chaque image : teinte de la végétation, neige, gel et sécheresse du jeu
 export function animer(dt, t) {
   U.t.value = t;
   if (U.gel.value !== gel) geler(U.gel.value); // l'ancienne météo écrit directement U.gel
@@ -465,7 +427,6 @@ e.add({
     U3.uSnow.value += (neige - U3.uSnow.value) * k;
     U3.uDry.value += (Math.min(sec, 2) * 0.4 - U3.uDry.value) * k;
     const wu = e.terrain.waterUniforms; wu.uIce.value = Math.max(wu.uIce.value * 0.5, gel * 0.9);
-    _t.copy(TEINTES[saison] || TEINTES[2]).multiply(MAT_SOL.color);
-    for (const ms of Object.values(e.vegetation.meshes)) if (ms.crown.material.color) ms.crown.material.color.copy(_t);
+    for (const ms of Object.values(e.vegetation.meshes)) ms.crown.material.color.copy(MAT_SOL.color);
   },
 });

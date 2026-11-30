@@ -14,6 +14,7 @@ export const BIOMES = {
   jungle:   { name: 'Jungle',        top: 0x55913a, side: 0xeee8dc },
   savanna:  { name: 'Terre rouge',   top: 0xb86a43, side: 0xefe2d2 },
   desert:   { name: 'Désert',        top: 0xe4b66e, side: 0xf3e6cc },
+  swamp:    { name: 'Prairie humide', top: 0x6f8a4c, side: 0xece6d6 },
   marsh:    { name: 'Marais',        top: 0x6f5f37, side: 0xe9e3d3 },
   tundra:   { name: 'Taïga',         top: 0xb7c8ad, side: 0xf3f4f1 },
   snow:     { name: 'Banquise',      top: 0xf3f6f9, side: 0xf7f9fb },

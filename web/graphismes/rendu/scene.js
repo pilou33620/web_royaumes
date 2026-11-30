@@ -14,6 +14,8 @@ import { Ambient } from '../engine/Ambient.js';
 import { Terrain } from '../engine/Terrain.js';
 import { Vegetation } from '../engine/Vegetation.js';
 import { Horizon } from '../engine/Horizon.js';
+import { Rivers } from '../engine/Rivers.js';
+import { LightPools } from '../engine/Lights.js';
 
 export { THREE };
 export const SQ3 = Math.sqrt(3);
@@ -86,6 +88,9 @@ e.clouds = e.add(new Clouds(e));
 e.fow = e.add(new FogOfWar(e)); e.fow.setOn(false);
 e.ambient = e.add(new Ambient(e));
 e.horizon = new Horizon(e);
+e.rivers = new Rivers(e);
+e.lights = e.add(new LightPools(e));
+e.terrain.waterUniforms.uSeaIce.value = 0.15; // l'hiver, seuls les lacs prennent vraiment la glace
 e.weather.windBase = 0.3;
 e.ambiance.hour = 12;
 e.autoQuality = false; // le niveau est celui du jeu (reglerQualite)
@@ -103,7 +108,7 @@ export const hemi = e.ambiance.hemi, soleil = e.ambiance.sun;
 export const lumiere = { soleil: 2.6, hemi: 1.5, couleurSoleil: new THREE.Color(0xfff0d4), couleurHemi: new THREE.Color(0xeef7ff), ciel: CIEL.clone(), brume: 1, hauteurSoleil: 1 };
 
 function appliquerQualite() {
-  if (e.qualityId !== qualite.q3d) e.setQuality(qualite.q3d);
+  if (e.qualityId !== qualite.q3d) { e.setQuality(qualite.q3d); if (e.grid) e.vegetation.populate(e.grid, e.grid.seed); } // (la densité des herbes suit la qualité)
   e.q.dpr = Math.min(e.q.dpr, qualite.pr) * qualite.echelle;
   e._resize();
 }

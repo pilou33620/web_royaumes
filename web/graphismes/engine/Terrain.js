@@ -10,8 +10,9 @@ import { U, surfaceMaterial, NOISE_GLSL, ATMOS_PARS, atmosGLSL } from './shared.
 const BOTTOM = -3.2;   // base des piliers en bordure de carte
 const INNER = 0.9;     // rayon du dessus (le reste = biseau lumineux)
 const _c = new THREE.Color(), _c2 = new THREE.Color();
+const VERTS = new Set(['grass', 'meadow', 'forest', 'jungle', 'swamp']), SAISONS = { 0: [0xa59a78, 0.45], 1: [0xa6d860, 0.25], 3: [0xc8a050, 0.35] };
 // 1 herbe · 2 sable · 3 terre craquelée · 4 roche · 5 neige · 6 boue/volcan
-const SOIL = { grass: 1, meadow: 1, forest: 1, jungle: 1, tundra: 1, beach: 2, desert: 2, shallow: 2, deep: 2, savanna: 3, rock: 4, snow: 5, marsh: 6, volcanic: 7 };
+const SOIL = { grass: 1, meadow: 1, forest: 1, jungle: 1, tundra: 1, beach: 2, desert: 2, shallow: 2, deep: 2, savanna: 3, rock: 4, snow: 5, marsh: 6, swamp: 6, volcanic: 7 };
 
 /** Petit constructeur de géométrie non indexée à couleurs par sommet. */
 export class MeshBuilder {
@@ -48,11 +49,12 @@ export class Terrain {
     this.group.name = 'terrain';
     engine.scene.add(this.group);
     this.material = surfaceMaterial({ snow: true, roughness: 0.92, soil: true });
+    this.season = 2; // 0 hiver (herbe jaunie), 1 printemps (vert tendre), 2 été, 3 automne (herbe rousse)
     this.waterUniforms = {
       uDepthTex: { value: null }, uExtent: { value: 40 }, uCenter: { value: new THREE.Vector2() },
       uDeep: { value: new THREE.Color(0x1d5fb0) }, uShallow: { value: new THREE.Color(0x5fd6d0) },
       uMud: { value: new THREE.Color(0x6a5232) }, uSky: { value: new THREE.Color(0xbfd8f0) },
-      uWave: { value: 1 }, uFlecks: { value: 0.4 }, uRain: { value: 0 }, uFlood: { value: 0 }, uIce: { value: 0 },
+      uWave: { value: 1 }, uFlecks: { value: 0.4 }, uRain: { value: 0 }, uFlood: { value: 0 }, uIce: { value: 0 }, uSeaIce: { value: 1 }, // uSeaIce : part de la glace qui prend hors des lacs (c.lake)
       uSunCol: { value: new THREE.Color(1, 0.95, 0.85) },
     };
   }
@@ -64,6 +66,9 @@ export class Terrain {
     this.buildWater();
     this.buildLava();
   }
+
+  /** La saison (0 hiver … 3 automne) : la couleur des prairies et des forêts change. */
+  setSeason(s) { if (s === this.season) return; this.season = s; if (this.grid) this.rebuildPillars(); }
 
   rebuildPillars() {
     if (this.mesh) { this.group.remove(this.mesh); this.mesh.geometry.dispose(); }
@@ -85,6 +90,8 @@ export class Terrain {
     _c.setHex(hex);
     const v = 0.93 + rng() * 0.12;
     _c.multiplyScalar(v);
+    const S = SAISONS[this.season];
+    if (S && VERTS.has(c.biome)) _c.lerp(_c2.setHex(S[0]), S[1]);
     // Petites taches plus jaunes sur les prairies
     if ((c.biome === 'grass' || c.biome === 'meadow') && rng() < 0.25) _c.lerp(_c2.setHex(0xc9c95a), 0.35);
     if (c.biome === 'savanna' && rng() < 0.3) _c.lerp(_c2.setHex(0x9a9a45), 0.35);
@@ -144,12 +151,13 @@ export class Terrain {
   /** Texture de profondeur pour l'eau : R = profondeur, G = boue (marais), B = froid. */
   buildDepthTexture() {
     const grid = this.grid, N = 256, E = grid.extent + 3;
-    const data = new Float32Array(N * N * 3);
+    const data = new Float32Array(N * N * 3), lac = new Uint8Array(N * N);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       const wx = (grid.cx || 0) + (x + 0.5) / N * 2 * E - E, wz = (grid.cz || 0) + (y + 0.5) / N * 2 * E - E;
       const c = grid.at(wx, wz);
       const k = (y * N + x) * 3;
       if (!c) { data[k] = 1; data[k + 1] = 0; data[k + 2] = 0.5; continue; }
+      lac[y * N + x] = c.lake ? 255 : 0;
       data[k] = c.h >= 0 ? 0 : Math.min(1, -c.h / 2.2);
       data[k + 1] = c.biome === 'marsh' ? 1 : 0;
       data[k + 2] = 1 - (c.temp ?? 0.5);
@@ -166,7 +174,7 @@ export class Terrain {
     const rgba = new Uint8Array(N * N * 4);
     for (let i = 0; i < N * N; i++) {
       rgba[i * 4] = data[i * 3] * 255; rgba[i * 4 + 1] = data[i * 3 + 1] * 255;
-      rgba[i * 4 + 2] = data[i * 3 + 2] * 255; rgba[i * 4 + 3] = 255;
+      rgba[i * 4 + 2] = data[i * 3 + 2] * 255; rgba[i * 4 + 3] = lac[i];
     }
     this.waterUniforms.uDepthTex.value?.dispose();
     const tex = new THREE.DataTexture(rgba, N, N, THREE.RGBAFormat);
@@ -189,7 +197,7 @@ export class Terrain {
       sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <project_vertex>',
         '#include <project_vertex>\n vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       sh.fragmentShader = `varying vec3 vWPos;
-        uniform sampler2D uDepthTex; uniform vec2 uCenter; uniform float uExtent, uTime, uWave, uFlecks, uRain, uFlood, uIce, uCloudShadow, uNight;
+        uniform sampler2D uDepthTex; uniform vec2 uCenter; uniform float uExtent, uTime, uWave, uFlecks, uRain, uFlood, uIce, uSeaIce, uCloudShadow, uNight;
         uniform vec3 uDeep, uShallow, uMud, uSky, uSunDir, uSunCol; uniform vec2 uCloudOff;
         ${ATMOS_PARS}
         ${NOISE_GLSL}
@@ -226,7 +234,7 @@ export class Terrain {
           diffuseColor.rgb = mix(wc, vec3(1.0), clamp(foam * 0.85 + flecks * 0.6 + rip * 0.55, 0.0, 1.0));
           diffuseColor.a = max(mix(0.28, 0.97, smoothstep(0.0, 0.55, depth)), foam);
           // Gel : la glace prend depuis les rivages (et partout en zone froide)
-          float iceM = uIce * (1.0 - smoothstep(0.08 + dt.b * 0.5, 0.3 + dt.b * 0.6, depth));
+          float iceM = uIce * mix(uSeaIce, 1.0, dt.a) * (1.0 - smoothstep(0.08 + dt.b * 0.5, 0.3 + dt.b * 0.6, depth));
           float crack = smoothstep(0.02, 0.0, abs(vnoise(vWPos.xz * 2.2) - 0.5)) * 0.25;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.94, 1.0) - crack, iceM);
           diffuseColor.a = mix(diffuseColor.a, 1.0, iceM);
