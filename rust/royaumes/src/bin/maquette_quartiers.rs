@@ -1,5 +1,5 @@
-//! Outil de développement : assemble la maquette « Vie des quartiers » en une page autonome : toon.js et modeles.js
-//! du jeu (web/graphismes/rendu ; modeles.js tel quel, avec quelques relevés : fenêtres, portes, toits), puis
+//! Outil de développement : assemble la maquette « Vie des quartiers » en une page autonome : toon0.js (le toon.js de
+//! web_engine, que la bibliothèque garde tel quel) et modeles.js du jeu (web/graphismes/rendu ; modeles.js tel quel, avec quelques relevés : fenêtres, portes, toits), puis
 //! maquettes/source/quartiers/quartiers.js, dans page.html.
 //!
 //!     cargo run -p royaumes --features outils --bin maquette_quartiers [-- sortie.html]
@@ -30,7 +30,7 @@ fn main() {
     let racine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let d = racine.join("maquettes/source/quartiers");
     let jeu = racine.join("web/graphismes/rendu");
-    let toon = format!("const {{ {NOMS_TOON} }} = (() => {{\n{}\n  return {{ {NOMS_TOON} }};\n}})();\n", sans_modules(&lire(&jeu, "toon.js")));
+    let toon = format!("const {{ {NOMS_TOON} }} = (() => {{\n{}\n  return {{ {NOMS_TOON} }};\n}})();\n", sans_modules(&lire(&jeu, "toon0.js")));
     let mut m = sans_modules(&lire(&jeu, "modeles.js"));
     // relevés pour la maquette (EXC = l'assemblage en cours) ; hors maquette, EXC reste null et rien ne change
     remplace(&mut m, "function toit(L, w, d, h, col, x, y, z, ry = 0) {\n", "function toit(L, w, d, h, col, x, y, z, ry = 0) {\n  EXC?.toits.push({ w, d, h, col, x, y, z, ry });\n");

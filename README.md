@@ -14,9 +14,9 @@ qui s'ouvre dans le navigateur, comme web_conquete.
 - **Carte générée et réglable** : forme (classique, continent, deux continents, îles, archipel, mer intérieure,
   péninsule, côte, terres sans mer, ou au hasard), taille, graine, part d'océans, densité de forêt, nombre de lacs et de rivières,
   montagnes, richesse minière (pierre, fer, charbon, or), bancs de poissons, terres fertiles au bord de l'eau.
-- **Rendu 3D façon dessin animé** (le même que web_power) : ombrage en trois tons et contours brun foncé, plateau
-  d'hexagones étagés (mer translucide, côtes, plaines, collines, montagnes enneigées), forêts, champs en parcellaire
-  avec sillons, rivières bordées de sable et leurs cascades, liserés des territoires.
+- **Rendu 3D du moteur web_engine_3D** (le même que web_power) : piliers hexagonaux à flancs blancs, eau animée
+  (vagues, reflets, glace), lumière et ombres du jour, brume, post-traitements ; forêts et végétation au vent, montagnes
+  enneigées, champs en parcellaire avec sillons, rivières bordées de sable et leurs cascades, liserés des territoires.
 - **Une carte vivante** : marché, enfants sur la place, lavandières, forgeron, bûcheron, meunier, mineurs, pêcheurs,
   travaux des champs selon la saison, vignes et vendanges, bétail et faune des lisières, bateaux, oiseaux, nuages et
   leurs ombres ; cycle lent du jour et de la nuit (fenêtres allumées, lucioles) ; fête au village après une montée de
@@ -158,11 +158,13 @@ rust/royaumes/        le moteur et le serveur (Rust)
   src/vue.rs          ce que reçoit l'interface
   src/serveur.rs      serveur HTTP (web_tools_commun), sauvegardes, options, mise à jour
 web/                  l'interface (index.html, css/, js/) ; images, icônes et rendu : graphismes/
-  graphismes/         la bibliothèque graphique commune web_engine (three.js r186 ; rendu/ : tous les rendus, plateau 3D, modèles, images, icônes,
-                      routes, vie de la carte, météo, étiquettes, brouillard, marine, espions, remparts, sièges, forts).
-                      NE PAS MODIFIER ICI : les graphismes se modifient dans web_engine (lib/), puis
-                      `bash outils/maj-graphismes.sh` ; la CI vérifie que ce dossier est identique à web_engine
-outils/maj-graphismes.sh   met à jour web/graphismes depuis web_engine (aussi chaque lundi par l'action « graphismes »)
+  graphismes/         la bibliothèque graphique de web_engine_3D (son dossier lib/) : le moteur 3D (rendu, caméra, terrain en piliers,
+                      végétation, eau, ciel et heure du jour, météo, nuages, brouillard de guerre) sous l'interface de web_engine
+                      (rendu/ : scène, plateau, modèles, vie de la carte, routes, étiquettes, marine, espions, remparts, sièges, forts ;
+                      engine/ : le moteur ; three/ : three.js r187).
+                      NE PAS MODIFIER ICI : les graphismes se modifient dans web_engine_3D (src/, puis npm run lib), puis
+                      `bash outils/maj-graphismes.sh` ; la CI vérifie que ce dossier est identique à lib/ de web_engine_3D
+outils/maj-graphismes.sh   met à jour web/graphismes depuis web_engine_3D (aussi chaque lundi par l'action « graphismes »)
 maquettes/            maquettes 3D validées avant intégration (rendu, armées, guerre, vie des quartiers)
                       assemblées par `cargo run -p royaumes --features outils --bin maquette_guerre` (ou maquette_quartiers)
 rust/navigateur/       banc d'essai de l'interface dans Chromium (outil de développement, hors bin/ et archives)
