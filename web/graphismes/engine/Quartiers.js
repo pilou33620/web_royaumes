@@ -266,7 +266,7 @@ const DECOR = {
     m.body.cyl(0.03, 0.04, 0.34, 8, 0xe8e6e0, { x: -0.5, y: Y0, z: -0.25 }); m.win.cyl(0.06, 0.05, 0.05, 8, 0x9fdcea, { x: -0.5, y: Y0 + 0.34, z: -0.25 }); m.body.cyl(0.065, 0.065, 0.01, 8, 0x5a5a62, { x: -0.5, y: Y0 + 0.39, z: -0.25 });
     hangar(m, 0.0, -0.5, 0.28, 0.3);
   },
-  fuseeSurPas: (m) => { const r = vehicleGeo('fusee'); incruster(m, { body: r.body }, 0, 0.15, 0.36 * 1.5, 0, Y0 + 0.03); anime(m, vehicule('moderne', 2), [[-0.45, -0.25], [-0.1, 0.0]], 0.04); },
+  fuseeSurPas: (m) => { const r = vehicleGeo('fusee').body.clone().scale(0.54, 0.54, 0.54); m.parts.push({ id: 'fusee', geo: r, pivot: [0, 0, 0], axis: 'y', speed: 0, envol: true, move: (t, o) => o.makeTranslation(0, Y0 + 0.03, 0.15) }); /* (décolle lors d'un lancement : QuartiersVie) */ anime(m, vehicule('moderne', 2), [[-0.45, -0.25], [-0.1, 0.0]], 0.04); },
   conduiteBois: (m, ep) => { arcades(m, ep, -0.1, 8, 0.16, palDe(ep).bois, true); kitStyle(ep); KIT.tonneaux(m, 0.35, 0.05, 3); bassin(m, ep, -0.35, 0.12, 0.16, 0.12); },
   fontaineRomaine: (m, ep) => bassin(m, ep, 0, 0.55, 0.3, 0.14),
   arcadesPierre: (m, ep) => arcades(m, ep, -0.2, 9, 0.17),
@@ -332,14 +332,15 @@ function soldatDe(ep) {
   return taille(g, MOB);
 }
 /** Un véhicule de l'époque : charrette, carrosse, voiture, camion. */
-function vehicule(ep, k) {
+/** Un véhicule de l'époque, en miniature : voitures et camions au moderne, charrettes et carrosses avant. */
+export function vehicule(ep, k) {
   if (ep === 'moderne') return taille(k % 3 === 2 ? camion() : auto([0xe0503a, 0x3a6fd8, 0xf2f0ea, 0x2f3446][k % 4]), MOB);
   return taille(ep !== 'gaulois' && ep !== 'romain' && ep !== 'ancien' && k % 2 ? KIT.carrosse(ep === 'industrie' ? 0x3a2a2a : 0x2a2a2a) : KIT.charrette(0xd8c9a0), MOB);
 }
 /** Une pièce animée qui suit un trajet (décalé de dt secondes, pour que deux passants du même trajet ne marchent pas ensemble). */
-function anime(m, geo, pts, v, opt = {}, dt = 0, y = Y0 + 0.003, parapluie) {
+function anime(m, geo, pts, v, opt = {}, dt = 0, y = Y0 + 0.003, parapluie, foule) {
   const f = trajet(pts, v, y, opt);
-  m.parts.push({ id: 'a' + m.parts.length, geo, pivot: [0, 0, 0], axis: 'y', speed: 0, parapluie, move: (t, o) => f(t + dt, o) });
+  m.parts.push({ id: 'a' + m.parts.length, geo, pivot: [0, 0, 0], axis: 'y', speed: 0, parapluie, foule, move: (t, o) => f(t + dt, o) }); // foule : seuil d'affluence (heures de pointe, voir Buildings.update)
 }
 /** Les gens et les véhicules qui vont et viennent sur les rues du quartier (voies : [[x0, z0], [x1, z1]]). */
 /** Ce qui protège un passant g de la pluie, à sa taille : avant 1700 une cape de laine à capuche (sagum gaulois, paenula romaine),
@@ -358,10 +359,11 @@ function circulation(m, ep, voies, rng, nGens, nVeh) {
   const voie = (k, d) => { const [[x0, z0], [x1, z1]] = voies[k % voies.length], L = Math.hypot(x1 - x0, z1 - z0) || 1, nx = -(z1 - z0) / L * d, nz = (x1 - x0) / L * d; return [[x0 + nx, z0 + nz], [x1 + nx, z1 + nz]]; };
   for (let k = 0; k < nGens; k++) {
     const g = gens(ep, k), pts = voie(k * 2 + 1, k % 2 ? 0.031 : -0.031), v = 0.025 + rng() * 0.025, dt = rng() * 30, seuil = rng();
-    anime(m, g, pts, v, {}, dt);
-    anime(m, PARAPLUIE(g, k, ep), pts, v, {}, dt, undefined, seuil); // son parapluie (sa capuche), ouvert quand la pluie dépasse ce seuil (Buildings.update)
+    const foule = k < 2 ? null : rng(); // (les deux premiers passants sont là à toute heure)
+    anime(m, g, pts, v, {}, dt, undefined, undefined, foule);
+    anime(m, PARAPLUIE(g, k, ep), pts, v, {}, dt, undefined, seuil, foule); // son parapluie (sa capuche), ouvert quand la pluie dépasse ce seuil (Buildings.update)
   }
-  for (let k = 0; k < nVeh; k++) anime(m, vehicule(ep, k), voie(k * 3, 0.01 * (k % 2 ? 1 : -1)), 0.05 + rng() * 0.03, {}, rng() * 30);
+  for (let k = 0; k < nVeh; k++) anime(m, vehicule(ep, k), voie(k * 3, 0.01 * (k % 2 ? 1 : -1)), 0.05 + rng() * 0.03, {}, rng() * 30, undefined, undefined, k ? rng() : null);
 }
 const CERF = () => geoDe(g => { g.box(0.03, 0.022, 0.06, 0x8a5a32, { y: 0.03 }); for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) g.box(0.006, 0.03, 0.006, 0x5a3a22, { x: a * 0.011, z: b * 0.022 }); g.box(0.014, 0.03, 0.014, 0x8a5a32, { y: 0.045, z: 0.032 }); for (const s of [-1, 1]) g.seg([s * 0.004, 0.075, 0.034], [s * 0.022, 0.1, 0.03], 0.002, 0xd8c8a8); });
 const NAGEUR = (c) => geoDe(g => { g.ball(0.008, 0xf0c8a0); g.box(0.02, 0.004, 0.006, c, { y: -0.004, z: -0.006 }); });
@@ -470,7 +472,7 @@ export const QUARTIERS = [
 ];
 
 /** Assemble le quartier q (une ligne de QUARTIERS) à l'époque ep. */
-function construire(q, s, ep, rng) {
+function construire(q, s, ep, rng, niveau = 3) {
   const m = M(), P = palDe(ep);
   m.body.hexp(0.9, Y0, P.sol); m.body.hexRing(0.9, 0.82, Y0 + 0.001, q.couleur);
   m.height = 0.2;
@@ -500,6 +502,7 @@ function construire(q, s, ep, rng) {
       const a = (k + 0.5) * Math.PI / 3, b = a + (rng() - 0.5) * 0.25, rm = 0.45 + (rng() - 0.5) * 0.1;
       const pts = [[jx, jz], [Math.sin(b) * rm, Math.cos(b) * rm], [Math.sin(a) * 0.88, Math.cos(a) * 0.88]];
       for (let i = 1; i < 3; i++) { rue(m, ep, ...pts[i - 1], ...pts[i]); voies.push([pts[i - 1], pts[i]]); }
+      (m.rues ||= []).push(pts); // (les voitures de la carte les suivent : Vehicles)
     }
     m.body.hexp(0.06, 0.006, rueDe(ep).c, { x: jx, y: Y0, z: jz });
     for (let k = 0; k < 6; k += 2) { const a = (k + 0.5) * Math.PI / 3, d = 0.07; garnirRue(m, ep, Math.sin(a) * 0.7 + Math.cos(a) * d, Math.cos(a) * 0.7 - Math.sin(a) * d); }
@@ -513,7 +516,7 @@ function construire(q, s, ep, rng) {
   const J = (d) => (rng() - 0.5) * d; // un peu de désordre : rien n'est aligné au cordeau
   // pas de bâtiment au milieu : le principal (s.c, ou le monument central) prend un des six secteurs entre les rues, de préférence
   // celui d'un jardin ou d'un vide ; s'il n'y en a pas, il partage un secteur (devant, l'autre derrière, plus petit)
-  const r = [...(s.r || [])], R = s.R || 0.55, princ = s.c && s.c !== '-' ? s.c : centre ? 'd:' + centre : null;
+  const r = (s.r || []).map((e, i) => niveau === 3 ? e : niveau === 1 && i % 2 && e !== '-' ? null /* (niveau 1 : un bâtiment sur deux est encore un jardin) */ : e === 'n:gratteciel' && (niveau === 1 || i % 2) ? 'n:immeuble' : e), R = s.R || 0.55, princ = s.c && s.c !== '-' ? s.c : centre ? 'd:' + centre : null;
   let ip = -1, seul = false;
   if (princ && r.length) {
     const libres = r.map((e, i) => i).filter(i => r[i] === null || r[i] === '-');
@@ -535,7 +538,7 @@ function construire(q, s, ep, rng) {
   const decors = [].concat(s.d || []);
   if (voies.length && decors.every(d => REMPLIT.includes(d) || CENTRAUX.includes(d) || ZONES[d])) {
     const entrepot = q.id === 'industrie' || q.id === 'camp', grand = entrepot || ep === 'moderne', pas = grand ? 0.12 : 0.075, ray = grand ? 0.055 : 0.034;
-    const dense = q.id === 'centre' || q.id === 'residentiel'; // ailleurs : un seul rang, des trous et des arbres, pour laisser voir le monument
+    const dense = (q.id === 'centre' || q.id === 'residentiel') && niveau === 3; // ailleurs : un seul rang, des trous et des arbres, pour laisser voir le monument
     const libre = (x, z, off) => Math.hypot(x, z) < 0.8 && !(q.cote && z > 0.42) && !(decors.includes('riviere') && Math.abs(x - XR) < 0.2) && !decors.some(d => ZONES[d]?.(x, z))
       && voies.every(v => dSeg(x, z, v) > off - 0.006) && !pris.some(([px, pz, pr]) => Math.hypot(x - px, z - pz) < pr + ray);
     // des rangées le long de chaque rue, des deux côtés, façade sur la rue ; une seconde rangée derrière dans les quartiers denses
@@ -545,7 +548,7 @@ function construire(q, s, ep, rng) {
         const x = x0 + ux * d - uz * off * c, z = z0 + uz * d + ux * off * c;
         if (!libre(x, z, off)) continue;
         const h = rng(), verdure = s.vert ? h < 0.75 : ep === 'lumieres' ? (off > 0.1 ? h < 0.5 : h < 0.12) : !dense && !grand && h < 0.16; // 1750 : des rues plantées, des cours derrière
-        if (!dense && !grand && !s.vert && h > 0.8) continue; // (un trou dans le rang)
+        if ((!dense && !grand && !s.vert && h > 0.8) || (niveau === 1 && h > 0.45) || (niveau === 2 && h > 0.85)) continue; // (un trou dans le rang ; peu de maisons aux premiers niveaux)
         if (verdure) arbre(m, x, z, ep, rng, 1 + rng() * 0.5); else maisonnette(m, ep, x, z, ry, rng, entrepot);
         pris.push([x, z, ray]);
       }
@@ -553,7 +556,7 @@ function construire(q, s, ep, rng) {
   }
   if (s.etals && ep !== 'moderne') { kitStyle(ep); for (let k = 1; k < 6; k += 2) { const a = (k + 0.5) * Math.PI / 3; KIT.etal(m, Math.sin(a) * 0.45 + Math.cos(a) * 0.08, Math.cos(a) * 0.45 - Math.sin(a) * 0.08, -a, [0xd8433a, 0xf2c94c, 0x3a6fd8][k % 3]); } } // jour de marché
   const vif = { centre: [7, 2], residentiel: [6, 2], commerce: [8, 1], gouvernement: [4, 1], industrie: [3, 2], port: [4, 1] }[q.id] || [4, 1];
-  circulation(m, ep, voies, rng, ...vif);
+  circulation(m, ep, voies, rng, ...vif.map(n => Math.max(1, Math.round(n * niveau / 3))));
   for (const rf of m.roofs) roofProps(m, rf, rng); // les toits des bâtiments natifs : clims, antennes, comme dans la démo
   m.height = Math.max(m.height, ...m.roofs.map(rf => rf.y));
   return m;
@@ -574,6 +577,43 @@ export function liaison(ep, segs, rng) {
   return m;
 }
 
+/** Les états d'un quartier : ses variantes au catalogue (it.variant est l'indice) ; voir QuartiersVie pour les changer. */
+export const ETATS = ['niveau1', 'niveau2', 'niveau3', 'chantier', 'ruine', 'friche'];
+/** Un quartier en chantier : sol de terre, grues dont la flèche tourne, carcasses d'immeubles dans leurs échafaudages, tas de matériaux, camions. */
+function chantier(q, ep, rng) {
+  const m = M(), P = palDe(ep), bois = ep === 'gaulois' || ep === 'romain';
+  m.body.hexp(0.9, Y0, 0x9a8466); m.body.hexRing(0.9, 0.82, Y0 + 0.001, q.couleur); m.height = 0.5;
+  for (const [x, z, w, d, n] of [[-0.3, -0.25, 0.22, 0.18, 3], [0.3, 0.1, 0.18, 0.2, 2], [-0.1, 0.38, 0.16, 0.14, 1]]) {
+    for (let k = 0; k < n; k++) m.body.box(w, 0.008, d, bois ? P.bois : 0xc8c6c0, { x, y: Y0 + k * 0.06 + 0.05, z }); // dalles
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) m.body.box(0.008, n * 0.06 + 0.05, 0.008, bois ? P.bois : 0xb8b4ac, { x: x + a * w / 2, y: Y0, z: z + b * d / 2 }); // poteaux
+    m.body.box(w + 0.02, 0.004, 0.006, 0xd88a3a, { x, y: Y0 + n * 0.03 + 0.03, z: z + d / 2 + 0.012 }); // échafaudage (garde-corps)
+  }
+  for (const [x, z] of [[0.45, -0.35], [-0.5, 0.15], [0.1, -0.5]]) m.body.cone(0.06, 0.04, 6, [0xb8a27a, 0x8a8680, 0xa8553a][Math.floor(rng() * 3)], { x, y: Y0, z }); // tas de sable, gravier, briques
+  const grues = bois ? [] : [[0.05, -0.05], [-0.42, -0.45]];
+  grues.forEach(([x, z], k) => {
+    m.body.box(0.018, 0.48, 0.018, 0xf2c94c, { x, y: Y0, z }); m.body.box(0.05, 0.02, 0.05, 0x5a5a62, { x, y: Y0, z });
+    m.parts.push({ id: 'grue' + k, geo: geoDe(g => { g.box(0.36, 0.014, 0.014, 0xf2c94c, { x: 0.1 }); g.box(0.05, 0.03, 0.03, 0x5a5a62, { x: -0.1, y: -0.008 }); g.box(0.004, 0.08, 0.004, 0x3a3a3a, { x: 0.22, y: -0.08 }); }), pivot: [x, Y0 + 0.48, z], axis: 'y', speed: k ? -0.3 : 0.22 });
+  });
+  if (bois) for (const [x, z] of [[0.05, -0.05]]) { m.body.box(0.012, 0.24, 0.012, P.bois, { x, y: Y0, z }); m.body.box(0.14, 0.01, 0.01, P.bois, { x: x + 0.05, y: Y0 + 0.24, z }); } // une chèvre de levage en bois
+  const voies = [[[-0.8, 0.0], [0.6, 0.0]], [[0.0, 0.75], [0.0, -0.6]]];
+  for (const v of voies) rue(m, ep, ...v[0], ...v[1]);
+  circulation(m, ep, voies, rng, 3, 2);
+  return m;
+}
+/** Un quartier abîmé : en ruine (calciné, fumant, sans âme qui vive ni lumière) ou à l'abandon (délavé, envahi de broussailles). */
+function abime(m, etat, rng) {
+  if (etat !== 'ruine' && etat !== 'friche') return m;
+  const c = m.body.col, gris = [0.52, 0.56, 0.46];
+  for (let i = 0; i < c.length; i += 3) for (let k = 0; k < 3; k++) c[i + k] = etat === 'ruine' ? c[i + k] * 0.26 + 0.03 : c[i + k] * 0.45 + gris[k] * 0.45;
+  m.win = new Geo(); m.neon = new Geo(); m.parts = []; m.emitters = [];
+  for (let k = 0; k < (etat === 'ruine' ? 5 : 26); k++) {
+    const a = rng() * 6.283, d = Math.sqrt(rng()) * 0.75, x = Math.sin(a) * d, z = Math.cos(a) * d;
+    if (etat === 'ruine') m.emitters.push({ x, y: Y0 + 0.05, z, type: k % 2 ? 'smoke_q' : 'dark_q', rate: 1.2 });
+    else m.body.ball(0.025 + rng() * 0.03, [0x5e8a3a, 0x6a9a44, 0x7a8a3a][k % 3], { x, y: Y0 + 0.01, z });
+  }
+  return m;
+}
+
 /** La spécification d'un quartier à une époque, ou rien s'il n'existe pas encore. */
 export const specDe = (q, ep) => q.par[ep] || (XVIII.includes(ep) ? q.par.xviii : null);
 /** Les types du catalogue des quartiers d'une époque, dans l'ordre de QUARTIERS. */
@@ -584,6 +624,6 @@ for (const ep of ['gaulois', 'romain', ...XVIII, 'moderne']) for (const q of QUA
   const s = specDe(q, ep);
   if (!s) continue;
   const id = `${ep}_q_${q.id}`;
-  CATALOG[id] = { name: s.n || q.nom, cat: 'quartiers', epoque: ep, energy: 0, lien: null, quartier: q.id, ...(q.cote && { rule: 'coast', quai: 0 }) };
-  MODELS[id] = (rng) => construire(q, s, ep, rng);
+  CATALOG[id] = { name: s.n || q.nom, cat: 'quartiers', epoque: ep, energy: 0, lien: null, quartier: q.id, variants: ETATS.length, traverse: s.rues !== false && !!(s.c || s.r?.length), ...(q.cote && { rule: 'coast', quai: 0 }) };
+  MODELS[id] = (rng, v = 2) => ETATS[v] === 'chantier' ? chantier(q, ep, rng) : abime(construire(q, s, ep, rng, v < 3 ? v + 1 : 3), ETATS[v], rng);
 }

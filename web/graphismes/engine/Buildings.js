@@ -150,7 +150,7 @@ export class Buildings {
     if (!this.canPlace(cell, type)) return null;
     const def = CATALOG[type];
     const item = {
-      cell, type, variant: variant ?? Math.floor(rng() * (def.variants || 1)),
+      cell, type, variant: variant ?? (def.cat === 'quartiers' ? 2 : Math.floor(rng() * (def.variants || 1))), // (un quartier : niveau 3, voir ETATS de Quartiers.js)
       rot: rot ?? this.autoRot(cell, type, rng), born: animate ? this.e.time : -99, acc: Math.random(), phase: Math.random() * 6.28,
     };
     cell.building = item;
@@ -266,13 +266,18 @@ export class Buildings {
     // Fenêtres : bleutées le jour, chaudes et lumineuses la nuit (au-delà de 1 → halo)
     this.winMat.color.setRGB(0.42 + night * 1.5, 0.5 + night * 1.2, 0.6 + night * 0.7);
     this.neonMat.color.setScalar(1 + night * 1.6);
-    // Animation de construction
-    for (const it of this.items.values()) if (t - it.born < 0.75) this.dirty.add(it.type);
+    // Animation de construction ; fin d'un chantier (it.fin, it.apres : QuartiersVie.batir)
+    for (const it of this.items.values()) {
+      if (it.fin && t >= it.fin) { it.variant = it.apres; it.fin = 0; it.born = t; this.e.emit('buildings', { changed: it }); }
+      if (t - it.born < 0.75) this.dirty.add(it.type);
+    }
     for (const type of this.dirty) this.rebuild(type);
     this.dirty.clear();
 
     const wind = this.e.weather?.s.wind ?? 0.4, ws = this.e.weather?.s;
     const pluie = ws ? Math.min(1, Math.max(ws.rain, ws.snow * 0.6, ws.hail, ws.storm)) * 1.1 : 0; // part des passants qui ouvrent leur parapluie (pluie, neige, grêle, orage)
+    const h = this.e.ambiance?.hour ?? 12, pointe = (h > 7 && h < 9.5) || (h > 16.5 && h < 19.5);
+    this.affluence = h < 5.5 || h > 23 ? 0.1 : pointe ? 1 : h > 21 ? 0.35 : 0.6; // part des passants et des voitures des quartiers dehors : foule aux heures de pointe, rues presque vides la nuit
     const m4 = new THREE.Matrix4(), pm = new THREE.Matrix4(), rm = new THREE.Matrix4(), v3 = new THREE.Vector3();
     const P = this.e.particles;
     for (const type in this.meshes) for (const m of this.meshes[type]) {
@@ -283,7 +288,14 @@ export class Buildings {
         const sp = d.speed === 'wind' ? 2 + wind * 14 : d.speed === 'windfast' ? 0.6 + wind * 6 : d.speed;
         m.list.forEach((it, i) => {
           if (d.parapluie != null && (d.parapluie + it.phase * 0.16) % 1 >= pluie) { p.inst.setMatrixAt(i, m4.makeScale(0, 0, 0)); return; } // parapluie fermé (le seuil varie d'une case à l'autre)
+          if (d.foule != null && (d.foule + it.phase * 0.13) % 1 >= this.affluence) { p.inst.setMatrixAt(i, m4.makeScale(0, 0, 0)); return; }
           this.baseMatrix(it, m4);
+          if (d.envol && it.envol) { // une fusée qui décolle : allumage, puis elle monte de plus en plus vite et disparaît
+            const k = t - it.envol;
+            if (k > 16) it.envol = 0;
+            m4.multiply(pm.makeTranslation(0, k > 2.5 ? (k - 2.5) ** 2 * 0.3 : 0, 0));
+            if (P && k < 9) { v3.set(0, 0.06, 0.15).applyMatrix4(m4); P.emit('fire', v3.x, v3.y, v3.z); if (Math.random() < 0.5) P.emit('steam_q', v3.x + (Math.random() - 0.5) * 0.2, v3.y, v3.z + (Math.random() - 0.5) * 0.2); }
+          }
           if (d.move) { p.inst.setMatrixAt(i, m4.multiply(d.move(t + it.phase, rm, wind))); return; } // mouvement propre à la pièce
           pm.makeTranslation(d.pivot[0], d.pivot[1], d.pivot[2]);
           const a = t * sp + it.phase;
@@ -347,6 +359,9 @@ function stopTexture() {
   return t;
 }
 
+/** Les voitures peuvent-elles aller de a à b ? Par la route, ou à travers un quartier dont les rues sortent par chaque bord (CATALOG.traverse). */
+const traverse = (c) => !!c?.building && !!CATALOG[c.building.type]?.traverse && c.building.variant <= 2;
+export const voie = (a, b) => routeLiee(a, b) || (!!b && (a.road || traverse(a)) && (b.road || traverse(b)) && (traverse(a) || traverse(b)) && Math.abs(a.h - b.h) < 0.05);
 /** La case voisine nb porte-t-elle un quartier (Quartiers.js) de plain-pied avec c ? */
 export const quartierVoisin = (c, nb) => !!nb?.building && CATALOG[nb.building.type]?.cat === 'quartiers' && Math.abs(nb.h - c.h) < 0.05;
 
