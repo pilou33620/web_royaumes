@@ -53,7 +53,10 @@ qui s'ouvre dans le navigateur, comme web_conquete.
   de ville) et 9 quartiers (résidentiel, zone industrielle, commerciale, port, culte, campus, théâtre, gouvernement, camp
   militaire), à 3 cases au plus d'un hôtel de ville, chacun avec 6 améliorations au plus (maisons, ateliers, marchés,
   écoles…) ; le premier fonde le quartier. Les exploitations (bûcheron, ferme, mine, pêcheur…) restent sur leur case.
-  Chaque quartier est dessiné par le moteur, à l'époque de la partie. Les anciennes sauvegardes sont converties.
+  Chaque quartier est bâti par le moteur, à l'époque de la partie, avec toute sa vie : animations, fumées, fenêtres la nuit,
+  passants et attelages aux heures de pointe, rues raccordées entre quartiers voisins et banlieue, chantier, niveau (selon ses
+  améliorations, ou le rang de la ville pour le centre), ruine s'il est pillé, marché du samedi, cortège, vue « carte » de loin.
+  Les anciennes sauvegardes sont converties.
 - **55 améliorations et exploitations** en 7 familles (habitat, ressources, artisanat, commerce, services, militaire, expansion),
   **10 unités** (milice, mousquetaires, grenadiers, fusiliers, chasseurs, dragons, hussards, cuirassiers, canons),
   chaînes de production, ouvriers, bonheur détaillé, impôts, rangs de ville (Hameau → Cité), colonies.

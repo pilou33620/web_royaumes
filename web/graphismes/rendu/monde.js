@@ -17,6 +17,7 @@ import { envol } from './faune.js';
 import { majRemparts } from './remparts.js';
 import { preparerSieges, majSieges, jouerSieges, campArmee, casesOuvrages } from './sieges.js';
 import { majForts } from './forts.js';
+import { majQuartiersMoteur } from './quartiers_moteur.js';
 
 const groupe = new THREE.Group();
 scene.add(groupe);
@@ -106,8 +107,10 @@ export function synchroniser(etat) {
   // remparts (après plateau.majEtat : les hauteurs des cases comptent), côté de chaque siège
   preparerSieges(etat);
   majRemparts(etat, R);
+  majQuartiersMoteur(etat); // les quartiers (q_…) : bâtis par le moteur, avec sa vie (quartiers_moteur.js)
   const vus = new Set();
   for (const b of etat.batiments) {
+    if (b.cle.startsWith('q_')) continue;
     vus.add(b.id);
     const def = R.batiments.find(x => x.cle === b.cle);
     const niveau = b.cle === 'hotel' ? (villes.get(b.ville)?.niveau || 1) : 0;

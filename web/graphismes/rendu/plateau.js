@@ -103,6 +103,7 @@ export function construire(carteServeur, etat) {
   const N = C.l * C.h;
   H = new Array(N).fill(0); BIO = new Array(N).fill(null);
   E = { arbres: C.arbres.slice(), foret: C.foret.slice(), bati: new Set(), routes: new Set(), traces: new Map(), sigRoutes: '', forts: new Set() };
+  e.buildings.clear(); e.vehicles.clear(); // (les quartiers et le trafic de la carte précédente)
   grille = rectGrid(C.l, C.h, 'jeu:' + C.l + 'x' + C.h);
   e.grid = grille;
   for (let i = 0; i < N; i++) BIO[i] = deduireBiome(i);
@@ -131,6 +132,8 @@ function rebatir() {
   const N = C.l * C.h;
   for (let i = 0; i < N; i++) BIO[i] = deduireBiome(i);
   relief();
+  for (const it of e.buildings.items.values()) { it.cell.building = it; it.cell.road = false; } // (relief() a remis les cases à nu : les quartiers du moteur y restent)
+  e.liaisons.dirty = true; // (la banlieue évite les cases que le jeu occupe : reserve)
   e.terrain.season = e.vegetation.season = saison;
   e.terrain.rebuildPillars();
   e.vegetation.populate(grille, grille.seed);

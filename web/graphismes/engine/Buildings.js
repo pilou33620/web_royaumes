@@ -146,8 +146,9 @@ export class Buildings {
     return Math.floor(rng() * 6) * Math.PI / 3;
   }
 
-  add(cell, type, { variant, rot, animate = true, rng = Math.random } = {}) {
-    if (!this.canPlace(cell, type)) return null;
+  /** force : sans canPlace (un jeu qui a déjà validé la case selon ses propres règles). */
+  add(cell, type, { variant, rot, animate = true, rng = Math.random, force = false } = {}) {
+    if (!force && !this.canPlace(cell, type)) return null;
     const def = CATALOG[type];
     const item = {
       cell, type, variant: variant ?? (def.cat === 'quartiers' ? 2 : Math.floor(rng() * (def.variants || 1))), // (un quartier : niveau 3, voir ETATS de Quartiers.js)
