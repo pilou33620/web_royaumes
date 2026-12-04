@@ -44,7 +44,18 @@ pub struct DefBat {
     pub defense: f64,
     pub unites: Vec<String>,
     pub colons: u32,
+    /// le quartier où il se bâtit (une amélioration du quartier, sans case à elle) ; aucun : une exploitation sur sa case
+    pub quartier: Option<String>,
     pub desc: String,
+}
+
+/// Le quartier qu'est le bâtiment `cle` lui-même : l'hôtel de ville est le centre-ville, « q_port » le port.
+pub fn quartier_de(cle: &str) -> Option<&str> {
+    if cle == "hotel" {
+        Some("centre")
+    } else {
+        cle.strip_prefix("q_")
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -308,6 +319,8 @@ pub struct Regles {
     pub prix: BTreeMap<String, f64>,
     pub niveaux: Vec<DefNiveau>,
     pub epoques: Vec<DefEpoque>,
+    /// améliorations au plus dans un quartier
+    pub places_quartier: usize,
     pub batiments: Vec<DefBat>,
     pub unites: Vec<DefUnite>,
     pub techs: Vec<DefTech>,

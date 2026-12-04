@@ -53,8 +53,17 @@
   </div>
   <div id="accueil-panneau">
     <div id="reprendre" hidden><button class="btn go b2" id="btn-reprendre">▶ Reprendre la partie</button></div>
-    <div class="grille">
-      <div class="sec">🗺️ Carte</div>
+    <!-- le questionnaire de la nouvelle partie : une question à la fois (main.js : etape) -->
+    <div class="etape" data-etape="0">
+      <div class="sec">❶ Sur quelle carte voulez-vous jouer ?</div>
+      <div class="choix-carte">
+        <button class="choix on" data-carte="aleatoire"><span class="ci">🎲</span><b>Carte aléatoire</b><span class="mini">Une carte tirée au sort, que vous réglez : forme, taille, océans, forêts, rivières, montagnes…</span></button>
+        <button class="choix" data-carte="france"><span class="ci">⚜️</span><b>France en archipel</b><span class="mini">Douze îles-villes à leur place sur la carte de France, leurs fleuves, leurs massifs et la Corse.</span></button>
+      </div>
+    </div>
+    <div class="etape" data-etape="1" hidden>
+      <div class="grille" id="q-aleatoire">
+      <div class="sec">❷ Comment sera la carte ?</div>
       <div class="reglage large"><label>Forme de la carte</label><select id="o_forme">
         <option value="classique" data-d="Une grande terre aux côtes découpées, bordée d'océan.">🏝️ Classique</option>
         <option value="continent" data-d="Une seule grande masse de terre entourée d'océan : on y marche partout.">🌍 Continent</option>
@@ -67,7 +76,6 @@
         <option value="terres" data-d="Presque pas de mer : des lacs et des rivières, et des frontières à pied.">🌲 Terres</option>
         <option value="aleatoire" data-d="Une forme tirée au sort selon la graine.">🎲 Aléatoire</option>
       </select><div class="mini" id="d_forme"></div></div>
-      <div class="reglage"><label>Taille</label><select id="o_taille"><option value="petite">Petite</option><option value="moyenne" selected>Moyenne</option><option value="grande">Grande</option></select></div>
       <div class="reglage"><label>Graine</label><div class="rang"><input type="text" id="o_graine" inputmode="numeric"><button class="btn b2" id="de">🎲</button></div></div>
       <div class="reglage"><label>Océans <b id="v_oceans"></b></label><input type="range" id="o_oceans" min="15" max="70" value="42"></div>
       <div class="reglage"><label>Densité de forêt <b id="v_forets"></b></label><input type="range" id="o_forets" min="0" max="80" value="38"></div>
@@ -75,14 +83,27 @@
       <div class="reglage"><label>Rivières <b id="v_rivieres"></b></label><input type="range" id="o_rivieres" min="0" max="14" value="5"></div>
       <div class="reglage"><label>Montagnes <b id="v_montagnes"></b></label><input type="range" id="o_montagnes" min="0" max="22" value="7"></div>
       <div class="reglage"><label>Richesse minière <b id="v_mines"></b></label><input type="range" id="o_mines" min="1" max="3" value="2"></div>
-      <div class="sec">👑 Royaumes</div>
+      </div>
+      <div class="grille" id="q-france" hidden>
+      <div class="sec">❷ Quelle ville voulez-vous gouverner ?</div>
+      <div class="reglage large"><div class="choix-villes" id="o_villes"><button class="choix on" data-ville="Paris">Paris</button><button class="choix" data-ville="Marseille">Marseille</button><button class="choix" data-ville="Lyon">Lyon</button><button class="choix" data-ville="Toulouse">Toulouse</button><button class="choix" data-ville="Nice">Nice</button><button class="choix" data-ville="Nantes">Nantes</button><button class="choix" data-ville="Montpellier">Montpellier</button><button class="choix" data-ville="Strasbourg">Strasbourg</button><button class="choix" data-ville="Bordeaux">Bordeaux</button><button class="choix" data-ville="Lille">Lille</button><button class="choix" data-ville="Bayonne">Bayonne</button><button class="choix" data-ville="Clermont-Ferrand">Clermont-Ferrand</button></div><div class="mini">Les rivaux prennent les villes les plus éloignées de la vôtre ; les autres îles sont libres, à coloniser.</div></div>
+      </div>
+      <div class="grille">
+      <div class="reglage"><label>Taille</label><select id="o_taille"><option value="petite">Petite</option><option value="moyenne" selected>Moyenne</option><option value="grande">Grande</option></select></div>
+      </div>
+    </div>
+    <div class="etape" data-etape="2" hidden>
+      <div class="grille">
+      <div class="sec">❸ Quels voisins aurez-vous ?</div>
       <div class="reglage"><label>Royaumes rivaux <b id="v_rivaux"></b></label><input type="range" id="o_rivaux" min="1" max="5" value="3"></div>
       <div class="reglage"><label>Attitude des rivaux</label><select id="o_attitude"><option value="mixte">Mixte</option><option value="agressifs">Agressifs</option><option value="pacifiques">Pacifiques</option></select></div>
       <div class="reglage"><label>Difficulté</label><select id="o_difficulte"><option value="0.75">Facile</option><option value="1" selected>Normale</option><option value="1.35">Difficile</option></select></div>
       <div class="reglage"><label>Brigands</label><select id="o_brigands"><option value="1">Oui</option><option value="0">Non</option></select></div>
-      <div class="reglage large"><label>Nom de votre capitale</label><input type="text" id="o_capitale" value="Valdor" maxlength="18"></div>
+      <div class="reglage large" id="r-capitale"><label>Nom de votre capitale</label><input type="text" id="o_capitale" value="Valdor" maxlength="18"></div>
+      </div>
     </div>
-    <button class="btn go" id="btn-fonder">⚔️ Fonder mon royaume en 1700</button>
+    <div class="rang etapes-nav"><button class="btn b2" id="q-prec" hidden>◀ Précédent</button><button class="btn go" id="q-suiv">Suivant ▶</button></div>
+    <button class="btn go" id="btn-fonder" hidden>⚔️ Fonder mon royaume en 1700</button>
     <div class="mini" id="accueil-info"></div>
   </div>
 </div>

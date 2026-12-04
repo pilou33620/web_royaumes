@@ -22,7 +22,3 @@ outils = []
 [[bin]]
 name = "maquette_guerre"
 required-features = ["outils"]
-
-[[bin]]
-name = "maquette_quartiers"
-required-features = ["outils"]

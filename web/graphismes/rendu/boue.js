@@ -5,7 +5,8 @@
 // Aussi : la crue des rivières après une forte pluie (eau trouble qui recouvre les berges), l'eau sale (climat.eauSale,
 // posé par le jeu), l'arc-en-ciel juste après l'averse (climat.apresPluie), et les traces de boue des armées (trace()).
 import { THREE, scene, chaqueImage, hache, pres, qualite } from './scene.js';
-import { MAT, toon } from './toon.js';
+import { toon } from './toon.js';
+import { matChaussee, matFlaque, flaqueRefaite, disqueRefait } from './refaits_voies.js';
 import { climat, bouffee } from './vie.js';
 import { MAT_SOL, MAT_BERGE, teinterRivieres } from './plateau.js';
 
@@ -16,11 +17,10 @@ export const crue = { v: 0 };
 /** Teinte de fond des routes (blanc : aucune) : un jeu qui assombrit sa carte (vues de web_power) la recopie ici. */
 export const TEINTE_ROUTES = new THREE.Color(1, 1, 1);
 /** Matériaux des routes (couleurs par sommet, comme MAT) : chemins de terre, routes pavées ou goudronnées. */
-export const MAT_TERRE = MAT.clone(), MAT_PAVE = MAT.clone();
+export const MAT_TERRE = matChaussee(), MAT_PAVE = matChaussee();
 
 const BOUE = new THREE.Color(0x8c6a52), MOUILLE = new THREE.Color(0xa8a8b4), BLANC = new THREE.Color(1, 1, 1);
-const DISQUE = new THREE.CylinderGeometry(1, 1, 0.002, 12), MAT_FLAQUE = toon(0x7f9db3);
-const ROND = new THREE.RingGeometry(0.78, 1, 16).rotateX(-Math.PI / 2), MAT_ROND = new THREE.MeshBasicMaterial({ color: 0xdfeefa, transparent: true, opacity: 0.7, depthWrite: false });
+const DISQUE = disqueRefait(), FLAQUE = flaqueRefaite(), MAT_FLAQUE = matFlaque();
 const FLAQUES = [];  // { mesh, pts: [[x, y, z, r]] } ; sortent de la liste quand on les retire de la scène
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 
@@ -30,12 +30,10 @@ export function flaques(parent, points, r = 0.045) {
   const pts = points.filter(([x, , z]) => hache(x * 37 | 0, z * 41 | 0, 11) < 0.6)
     .map(([x, y, z]) => [x, y + r * 0.05, z, r * (0.5 + hache(x * 13 | 0, z * 17 | 0, 12) * 0.6), hache(x * 7 | 0, z * 5 | 0, 13) * 0.5]);  // seuil : humidité où elle apparaît
   if (!pts.length) return null;
-  const mesh = new THREE.InstancedMesh(DISQUE, MAT_FLAQUE, pts.length);
+  const mesh = new THREE.InstancedMesh(FLAQUE, MAT_FLAQUE, pts.length);
   mesh.castShadow = false; mesh.receiveShadow = true; mesh.count = 0; mesh.frustumCulled = false;
-  // les ronds de la pluie qui s'élargissent à la surface
-  const ronds = new THREE.InstancedMesh(ROND, MAT_ROND, pts.length);
-  ronds.count = 0; ronds.frustumCulled = false; ronds.castShadow = ronds.receiveShadow = false;
-  parent.add(mesh, ronds); FLAQUES.push({ mesh, ronds, pts });
+  // (plus de ronds de pluie dessinés ici : le moteur fait déjà éclater ses gouttes au sol, Weather.js)
+  parent.add(mesh); FLAQUES.push({ mesh, pts });
   return mesh;
 }
 
@@ -70,19 +68,17 @@ chaqueImage((dt, t) => {
   MAT_TERRE.color.copy(BLANC).lerp(BOUE, h * 0.75).multiply(TEINTE_ROUTES);
   MAT_PAVE.color.copy(BLANC).lerp(MOUILLE, h * 0.6).multiply(TEINTE_ROUTES);
   for (let i = FLAQUES.length - 1; i >= 0; i--) {
-    const { mesh, ronds, pts } = FLAQUES[i];
+    const { mesh, pts } = FLAQUES[i];
     if (!mesh.parent) { FLAQUES.splice(i, 1); continue; }
-    if (h < 0.02) { mesh.count = ronds.count = 0; continue; }
+    if (h < 0.02) { mesh.count = 0; continue; }
     // chaque flaque apparaît à son seuil d'humidité et sèche dans l'ordre inverse
-    let n = 0, nr = 0;
+    let n = 0;
     for (const [x, y, z, r, seuil] of pts) {
       if (h <= seuil) continue;
       const k = r * (h - seuil) / (1 - seuil);
       mesh.setMatrixAt(n++, _m.compose(_p.set(x, y, z), _q.identity(), _s.set(k, 1, k * 0.75)));
-      if (pluie) { const u = (t * 1.4 + seuil * 7) % 1, e = k * 0.7 * u; ronds.setMatrixAt(nr++, _m.compose(_p.set(x, y + r * 0.02, z), _q, _s.set(e, 1, e * 0.75))); }
     }
     mesh.count = n; mesh.instanceMatrix.needsUpdate = true;
-    ronds.count = nr; ronds.instanceMatrix.needsUpdate = true;
   }
   // poussière : routes sèches, vent fort ou sécheresse, hors de l'hiver ; une bouffée de temps en temps près du regard
   if (h < 0.05 && !pluie && (climat.vent > 0.7 || climat.sec) && climat.saison !== 0 && FLAQUES.length && Math.random() < dt * 4 * qualite.part) {

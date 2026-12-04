@@ -7,7 +7,7 @@ use crate::commandes::{cout_recrue, prix};
 use crate::meteo::{self, Meteo};
 use crate::ia::diplomatie;
 use crate::partie::Partie;
-use crate::regles::{regles, HOMMES, REGLES_JSON};
+use crate::regles::{quartier_de, regles, HOMMES, REGLES_JSON};
 use crate::tour::QUETES;
 
 fn code(t: Terrain) -> u8 {
@@ -96,6 +96,11 @@ pub fn etat(p: &Partie) -> Value {
     let explore: Vec<u8> = (0..visible.len()).map(|i| (p.connait(0, i) || visible[i] == 1) as u8).collect();
     let vu = |c: usize| visible.get(c) == Some(&1);
     let connu = |c: usize| explore.get(c) == Some(&1);
+    let vue_bat = |b: &crate::partie::Batiment| json!({
+        "id": b.id, "cle": b.cle, "proprio": b.proprio, "case": b.case, "reste": b.reste,
+        "ouvriers": b.ouvriers as i64 * HOMMES, "etat": b.etat, "pause": b.pause, "file": b.file, "face": b.face,
+        "ville": b.ville, "produit": b.produit, "arret": if b.arret > p.tour { json!(b.arret) } else { Value::Null },
+    });
     let tir = p.meteo.effets(p.tour).tir;
     let mut rapport = p.rapport.clone();
     rapport.mouvements.retain(|m| m.proprio == 0 || m.trajet.iter().any(|&c| vu(c)));
@@ -209,11 +214,18 @@ pub fn etat(p: &Partie) -> Value {
             })
         }).collect::<Vec<_>>(),
         "villes": villes,
-        "batiments": p.batiments.iter().filter(|b| b.proprio == 0 || connu(b.case)).map(|b| json!({
-            "id": b.id, "cle": b.cle, "proprio": b.proprio, "case": b.case, "reste": b.reste,
-            "ouvriers": b.ouvriers as i64 * HOMMES, "etat": b.etat, "pause": b.pause, "file": b.file, "face": b.face,
-            "ville": b.ville, "produit": b.produit, "arret": if b.arret > p.tour { json!(b.arret) } else { Value::Null },
-        })).collect::<Vec<_>>(),
+        // ce qui tient une case (quartiers, exploitations) est dessiné ; un quartier part sous la clé « q_<quartier> » (l'hôtel de ville :
+        // q_centre), que la bibliothèque graphique dessine en entier. Les améliorations des quartiers, sans case à elles, vont à part.
+        "batiments": p.batiments.iter().filter(|b| (b.proprio == 0 || connu(b.case)) && p.carte.cases[b.case].bat == Some(b.id)).map(|b| {
+            let mut j = vue_bat(b);
+            if let Some(q) = quartier_de(&b.cle) {
+                j["cle"] = json!(format!("q_{q}"));
+                j["quartier"] = json!(q);
+                j["places"] = json!(rg.places_quartier);
+            }
+            j
+        }).collect::<Vec<_>>(),
+        "ameliorations": p.batiments.iter().filter(|b| (b.proprio == 0 || connu(b.case)) && p.carte.cases[b.case].bat != Some(b.id)).map(vue_bat).collect::<Vec<_>>(),
         "armees": p.armees.iter().filter(|a| a.proprio == 0 || vu(a.case)).map(|a| json!({
             "id": a.id, "proprio": a.proprio, "case": a.case, "unites": a.unites, // les autres : seulement la partie de leur marche qui est en vue (menaces en approche)
             "chemin": if a.proprio == 0 { json!(a.chemin) } else { json!(a.chemin.iter().take_while(|&&c| vu(c)).collect::<Vec<_>>()) },

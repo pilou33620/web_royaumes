@@ -26,16 +26,29 @@ chaqueImage(plateau.animer);
 
 // ------------------------------------------------------------------ accueil
 const CHAMPS = ['forme', 'taille', 'graine', 'oceans', 'forets', 'lacs', 'rivieres', 'montagnes', 'mines', 'rivaux', 'attitude', 'difficulte', 'brigands', 'capitale'];
+// le questionnaire de la nouvelle partie : ❶ la carte (aléatoire ou France en archipel), ❷ ses réglages ou la ville du joueur, ❸ les voisins
+const Q = { etape: 0, carte: 'aleatoire', ville: 'Paris' };
+function montrerEtape(n) {
+  Q.etape = n;
+  document.querySelectorAll('#accueil-panneau .etape').forEach(el => { el.hidden = +el.dataset.etape !== n; });
+  $('#q-aleatoire').hidden = Q.carte !== 'aleatoire'; $('#q-france').hidden = Q.carte !== 'france';
+  $('#r-capitale').hidden = Q.carte === 'france'; // (la capitale porte le nom de la ville choisie)
+  $('#q-prec').hidden = n === 0; $('#q-suiv').hidden = n === 2; $('#btn-fonder').hidden = n !== 2;
+}
+function choisir(liste, cle, valeur) {
+  Q[cle] = valeur;
+  document.querySelectorAll(liste + ' .choix').forEach(b => b.classList.toggle('on', b.dataset[cle] === valeur));
+}
 function lireOptions() {
   const v = id => $('#o_' + id).value;
   const o = {
-    forme: v('forme'), taille: v('taille'), graine: parseInt(v('graine')) || 1, oceans: +v('oceans'), forets: +v('forets'), lacs: +v('lacs'), rivieres: +v('rivieres'),
+    forme: Q.carte === 'france' ? 'france' : v('forme'), ville: Q.ville, taille: v('taille'), graine: parseInt(v('graine')) || 1, oceans: +v('oceans'), forets: +v('forets'), lacs: +v('lacs'), rivieres: +v('rivieres'),
     montagnes: +v('montagnes'), mines: +v('mines'), rivaux: +v('rivaux'), attitude: v('attitude'), difficulte: +v('difficulte'), brigands: v('brigands') === '1', capitale: v('capitale').trim() || 'Valdor',
   };
   $('#d_forme').textContent = $('#o_forme').selectedOptions[0]?.dataset.d || '';
   $('#v_oceans').textContent = o.oceans + ' %'; $('#v_forets').textContent = o.forets + ' %'; $('#v_lacs').textContent = o.lacs; $('#v_rivieres').textContent = o.rivieres;
   $('#v_montagnes').textContent = o.montagnes + ' %'; $('#v_mines').textContent = ['', 'Pauvre', 'Normale', 'Riche'][o.mines]; $('#v_rivaux').textContent = o.rivaux;
-  try { localStorage.setItem('royaumes-options', JSON.stringify(o)); } catch { /* stockage indisponible */ }
+  try { localStorage.setItem('royaumes-options', JSON.stringify({ ...o, forme: v('forme'), carte: Q.carte })); } catch { /* stockage indisponible */ }
   return o;
 }
 let minuterie = null, demande = 0;
@@ -98,7 +111,7 @@ async function lancer() {
   const cap = etat.villes.find(v => v.proprio === 0 && v.capitale) || etat.villes.find(v => v.proprio === 0);
   if (cap) { const p = posCase(cap.case); viser(p.x, p.z, 24); cam.lacet = 0; }
   $('#chargement').classList.add('cache');
-  if (etat.tour === 3 && !etat.batiments.some(b => b.proprio === 0 && !['hotel', 'cabane'].includes(b.cle))) {
+  if (etat.tour === 3 && ![...etat.batiments, ...(etat.ameliorations || [])].some(b => b.proprio === 0 && !b.quartier && b.cle !== 'cabane')) {
     await ui.modale(`👑 Avril 1700 — ${cap ? cap.nom : ''}`, `<p>Votre hameau s'éveille au printemps. Chaque <b>tour dure un mois</b> : donnez vos ordres, puis touchez <b>« Fin du mois »</b>.</p>
       <p>🏗️ <b>Construisez</b> bûcherons, pêcheurs, carrières, et des fermes sans tarder : le blé se récolte l'été et l'automne, rien ne pousse l'hiver, et le froid demande du bois de chauffage.</p>
       <p>🌦️ <b>Le temps compte</b> : neige et boue ralentissent les armées, la pluie mouille la poudre, la canicule brûle les récoltes. Touchez la météo pour les prévisions.</p>
@@ -350,7 +363,7 @@ async function ouvrirRoulette(i, x, y) {
   const j = E.joueur;
   if (E.cases.proprio[i] === -1 && J.carte.terrain[i] >= 3 && voisins(i).some(v => E.cases.proprio[v] === 0)) entrees.push({ ico: '🗺️', nom: `Acheter (${j.prix_terre} 🪙)`, fn: go({ a: 'acheter', c: i }), danger: false });
   const b = E.batiments.find(x => x.case === i && x.proprio === 0);
-  if (b && b.cle !== 'hotel') entrees.push({ ico: '🔨', nom: 'Démolir', danger: true, fn: go({ a: 'demolir', c: i }) });
+  if (b && (b.cle !== 'q_centre' || E.ameliorations?.some(x => x.case === i && x.proprio === 0))) entrees.push({ ico: '🔨', nom: 'Démolir', danger: true, fn: go({ a: 'demolir', c: i }) });
   entrees.push({ ico: '🔍', nom: 'Fiche', fn: () => inspecter(i) });
   entrees.push({ ico: '🎯', nom: 'Centrer', fn: () => viserCase(i) });
   // huit secteurs au plus : la fiche et le centrage restent, les catégories en trop cèdent la place
@@ -467,7 +480,17 @@ async function demarrer() {
   }
   initMonde(J.R);
   ui.installerUI(J, { cmd, finTour, modeConstruire, modeDeplacer, modeFlotte, modeDebarquer, modeEspion, annulerMode, choisirArmee, choisirFlotte, choisirEspion, inspecter, viserCase, menu, centrer: id => { const a = J.etat.armees.find(x => x.id === id); if (a) { const p = posCase(a.case); viser(p.x, p.z); } }, surFermeture: () => { selectionnerFort(null); if (!J.mode) plateau.selection(null); } });
-  try { const o = JSON.parse(localStorage.getItem('royaumes-options') || 'null'); if (o) for (const k of CHAMPS) if (o[k] !== undefined && k !== 'graine') $('#o_' + k).value = typeof o[k] === 'boolean' ? (o[k] ? '1' : '0') : o[k]; } catch { /* rien */ }
+  try {
+    const o = JSON.parse(localStorage.getItem('royaumes-options') || 'null');
+    if (o) for (const k of CHAMPS) if (o[k] !== undefined && k !== 'graine') $('#o_' + k).value = typeof o[k] === 'boolean' ? (o[k] ? '1' : '0') : o[k];
+    if (o?.carte === 'france') choisir('.choix-carte', 'carte', 'france');
+    if (o?.ville && document.querySelector(`#o_villes [data-ville="${CSS.escape(o.ville)}"]`)) choisir('#o_villes', 'ville', o.ville);
+  } catch { /* rien */ }
+  document.querySelectorAll('.choix-carte .choix').forEach(b => { b.onclick = () => { choisir('.choix-carte', 'carte', b.dataset.carte); lireOptions(); apercu(); }; });
+  document.querySelectorAll('#o_villes .choix').forEach(b => { b.onclick = () => { choisir('#o_villes', 'ville', b.dataset.ville); lireOptions(); }; });
+  $('#q-suiv').onclick = () => montrerEtape(Math.min(2, Q.etape + 1));
+  $('#q-prec').onclick = () => montrerEtape(Math.max(0, Q.etape - 1));
+  montrerEtape(0);
   $('#o_graine').value = Math.floor(Math.random() * 99999);
   document.querySelectorAll('#accueil-panneau input, #accueil-panneau select').forEach(el => el.addEventListener('input', () => {
     lireOptions();

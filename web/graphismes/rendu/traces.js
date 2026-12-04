@@ -3,18 +3,20 @@
 // traceBataille(case, tour) au combat ; majTraces(tour) chaque mois (chroniques.js fait les deux d'après le rapport).
 import { THREE, scene, posCase, hache } from './scene.js';
 import { carte, solEn, TERRE } from './plateau.js';
-import { toon } from './toon.js';
+import { MAT } from './toon.js';
+import { terreRetournee, fondCratere } from './refaits_cite.js';
+import { debrisRefaits } from './refaits_divers.js';
 
 /** Combien de mois une bataille reste marquée sur le terrain. */
 export const DUREE_TRACES = 4;
 const N = 600;
-function inst(geo, col, n, ombre = false) {
-  const mat = toon(new THREE.Color(col), { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const m = new THREE.InstancedMesh(geo, mat, n); m.count = 0; m.frustumCulled = false; m.receiveShadow = true; m.castShadow = ombre; scene.add(m); return m;
+// tout est dessiné avec la géométrie du moteur (couleurs par sommet) et son matériau commun : la neige et la nuit s'y posent comme ailleurs
+function inst(geo, n, ombre = false) {
+  const m = new THREE.InstancedMesh(geo, MAT, n); m.count = 0; m.frustumCulled = false; m.receiveShadow = true; m.castShadow = ombre; scene.add(m); return m;
 }
-const SOL = new THREE.CircleGeometry(1, 9).rotateX(-Math.PI / 2);
-const TERRE_R = inst(SOL, 0x55402b, N), CRATERE = inst(SOL, 0x2b211a, N), BORD = inst(new THREE.RingGeometry(0.72, 1, 10).rotateX(-Math.PI / 2), 0x7d6443, N);
-const PLANCHES = inst(new THREE.BoxGeometry(1, 0.22, 0.28), 0x6b4a2b, N, true), ROUES = inst(new THREE.TorusGeometry(1, 0.2, 4, 10).rotateX(Math.PI / 2), 0x3e2a1a, N / 4, true);
+const DEBRIS = debrisRefaits();
+const TERRE_R = inst(terreRetournee(), N), CRATERE = inst(fondCratere(), N), BORD = inst(DEBRIS.bourrelet, N);
+const PLANCHES = inst(DEBRIS.planches, N, true), ROUES = inst(DEBRIS.roue, N / 4, true);
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler();
 
 let traces = [], tourVu = 0;

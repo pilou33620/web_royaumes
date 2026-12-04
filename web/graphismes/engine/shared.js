@@ -52,7 +52,7 @@ export function atmosGLSL(wp, fogK = 1, fowK = 1, washK = 0.42) {
       vec3 aFog = vec3(0.8, 0.85, 0.9);
     #endif
     // Brouillard de vallée : épouse les terres basses, les plateaux en sortent
-    float hf = (1.0 - smoothstep(-0.15, uHFogTop, ${wp}.y)) * uHFog * (0.6 + 0.4 * vnoise(${wp}.xz * 0.12 + vec2(uTime * 0.02, uTime * 0.013)));
+    float hf = (1.0 - smoothstep(-0.15, uHFogTop, ${wp}.y)) * uHFog * (0.3 + 1.1 * smoothstep(0.3, 0.75, vnoise(${wp}.xz * 0.09 + vec2(uTime * 0.02, uTime * 0.013))));
     gl_FragColor.rgb = mix(gl_FragColor.rgb, aFog, clamp(hf * ${fogK.toFixed(2)}, 0.0, 0.9));
     // Brouillard de guerre : zones inexplorées délavées et voilées
     vec2 fuv = (${wp}.xz - uFowCenter) / (2.0 * uFowExtent) + 0.5;
@@ -72,6 +72,8 @@ const SOIL_GLSL = `{
       diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * n, upD);
       float dirt = smoothstep(0.74, 0.82, vnoise(q * 1.1 + 7.0));
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.27, 0.16), dirt * 0.4 * upD);
+      float fl = smoothstep(0.86, 0.9, vnoise(q * 34.0)) * smoothstep(0.5, 0.7, vnoise(q * 0.8 + 21.0)) * upD; // fleurettes, par plages
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(1.0, 0.98, 0.9), vec3(1.0, 0.85, 0.3), step(0.5, h21(floor(q * 34.0)))), fl * 0.5);
     } else if (vSoil > 1.5 && vSoil < 2.5) {   // sable : rides de dunes
       float r = sin((q.x * 0.8 + q.y * 0.6) * 9.0 + vnoise(q * 1.5) * 5.0) * 0.5 + 0.5;
       diffuseColor.rgb *= mix(1.0, 0.88 + 0.16 * r + 0.06 * vnoise(q * 22.0), upD);
@@ -87,8 +89,13 @@ const SOIL_GLSL = `{
       diffuseColor.rgb *= 0.78 + 0.36 * (vnoise(q * 9.0) * 0.7 + vnoise(q * 31.0) * 0.3);
     } else if (vSoil > 4.5 && vSoil < 5.5) {   // neige : grain scintillant
       diffuseColor.rgb *= 0.94 + 0.1 * vnoise(q * 30.0);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.86, 1.0), smoothstep(0.45, 0.75, vnoise(q * 1.4 + 5.0)) * 0.35 * upD); // congères bleutées
     } else if (vSoil > 5.5 && vSoil < 6.5) {   // boue : marbrures
       diffuseColor.rgb *= 0.82 + 0.3 * (vnoise(q * 4.0) * 0.6 + vnoise(q * 17.0) * 0.4);
+    } else if (vSoil > 7.5) {                  // fond de lagon : herbiers sombres et taches de corail sur le sable
+      float m = smoothstep(0.5, 0.68, vnoise(q * 0.9 + 3.0) * 0.65 + vnoise(q * 3.1) * 0.35);
+      diffuseColor.rgb = mix(diffuseColor.rgb * (0.92 + 0.14 * vnoise(q * 14.0)), vec3(0.16, 0.34, 0.42), m * 0.6 * upD);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.42, 0.4), smoothstep(0.74, 0.8, vnoise(q * 5.5 + 11.0)) * m * 0.7 * upD);
     } else if (vSoil > 6.5) {                  // roche volcanique : basalte + fissures incandescentes
       diffuseColor.rgb *= 0.75 + 0.35 * (vnoise(q * 5.0) * 0.6 + vnoise(q * 21.0) * 0.4);
       vec2 p = q * 2.6; vec2 i = floor(p), f = fract(p); float d1 = 8.0, d2 = 8.0;
@@ -152,7 +159,8 @@ export function patchSurface(mat, { snow = true, sway = 0, swayBase = 0.05, soil
         float spk = vnoise(vWP.xz * 16.0 + vWP.y * 11.0) * 0.6 + vnoise(vWP.xz * 41.0 - vWP.y * 23.0) * 0.4;
         diffuseColor.rgb *= 0.82 + 0.36 * spk;
         float sunF = dot(vWN, normalize(uSunDir)) * 0.5 + 0.5;
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.3, 1.25, 0.72) + vec3(0.035, 0.03, 0.0), smoothstep(0.55, 1.0, sunF) * 0.5 * spk);` : ''}
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.32, 1.26, 0.7) + vec3(0.04, 0.035, 0.0), smoothstep(0.5, 0.95, sunF) * (0.45 + 0.4 * spk));
+        diffuseColor.rgb *= mix(vec3(0.6, 0.76, 0.84), vec3(1.0), smoothstep(0.15, 0.6, sunF));` : ''}
         float green = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 4.0, 0.0, 1.0);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.45, 0.45, 0.1))) * vec3(1.35, 1.12, 0.55), uDry * green * 0.85);
         ${snow ? `float snowM = upF * uSnow * (0.85 + 0.15 * vnoise(vWP.xz * 3.0));
@@ -176,7 +184,7 @@ export function patchSurface(mat, { snow = true, sway = 0, swayBase = 0.05, soil
         ${snow ? 'roughnessFactor = mix(roughnessFactor, 0.35, frostM * 0.6);' : ''}`)
       .replace('#include <fog_fragment>', '#include <fog_fragment>\n' + atmosGLSL('vWP'));
   };
-  mat.customProgramCacheKey = () => `surf7-${snow}-${sway}-${swayBase}-${soil}-${foliage}-${rim}`;
+  mat.customProgramCacheKey = () => `surf9-${snow}-${sway}-${swayBase}-${soil}-${foliage}-${rim}`;
   return mat;
 }
 
@@ -188,3 +196,24 @@ export function surfaceMaterial(opts = {}) {
 
 /** Couleur linéaire depuis un hexadécimal sRGB. */
 export const col = (hex) => new THREE.Color(hex);
+
+/** La saison en cours (0 hiver … 3 automne), posée par setSaison : lue par les modèles qui ont des arbres (quartiers, bâtiments). */
+export const SAISON = { v: 2 };
+/** La couleur et la taille d'un feuillage de modèle selon la saison (c : sa couleur d'été ; x, z : pour varier d'un arbre à l'autre). */
+export const feuillage = (c, x, z) => saisonne('round', { color: c, dx: x, dz: z, s: 1 });
+// ── Saisons : la couleur et la taille du feuillage d'une plante (feuillus, buissons, herbes, fleurs ; les conifères ne changent pas)
+const AUTOMNE = [0xd9822b, 0xc9a13a, 0xb5562a, 0xe0b040, 0x9a6a2a, 0x7fa03a];
+const PRINTEMPS = [0xa8d860, 0x9fd35a, 0xb5e070, 0xf2b5cf, 0xffffff];
+const FEUILLUS = new Set(['round', 'bush', 'fbush']), FLEURS = new Set(['tulip', 'lilyf', 'flower']);
+const pseudo = (it) => { const v = Math.sin(it.dx * 127.1 + it.dz * 311.7 + it.s * 74.7) * 43758.5453; return v - Math.floor(v); };
+export function saisonne(kind, it, s = SAISON.v) {
+  if (s === 2) return [it.color, 1];
+  const h = pseudo(it);
+  if (FLEURS.has(kind)) return [it.color, s === 1 ? 1.15 : s === 3 ? 0.5 : 0];   // fanées l'hiver, rares à l'automne
+  if (kind === 'tuft' || kind === 'lawn' || kind === 'reed') return [s === 0 ? 0xb5a878 : s === 3 ? 0xc4ad62 : 0xb8e060, s === 0 ? 0.7 : 1];
+  if (!FEUILLUS.has(kind)) return [it.color, 1];
+  if (s === 0) return [0x8a7a66, 0.45];   // branches nues
+  if (s === 3) return [AUTOMNE[Math.floor(h * AUTOMNE.length)], 1];
+  return [h < 0.18 ? PRINTEMPS[3 + (h < 0.07 ? 1 : 0)] : PRINTEMPS[Math.floor(h * 3)], 1];   // quelques arbres en fleurs
+}
+

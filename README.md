@@ -14,6 +14,9 @@ qui s'ouvre dans le navigateur, comme web_conquete.
 - **Carte générée et réglable** : forme (classique, continent, deux continents, îles, archipel, mer intérieure,
   péninsule, côte, terres sans mer, ou au hasard), taille, graine, part d'océans, densité de forêt, nombre de lacs et de rivières,
   montagnes, richesse minière (pierre, fer, charbon, or), bancs de poissons, terres fertiles au bord de l'eau.
+- **Carte « France en archipel »** : douze îles-villes (Paris, Lyon, Marseille, Bordeaux…), la Corse, leurs fleuves et
+  leurs massifs ; vous choisissez votre ville, les rivaux prennent les autres, les îles restantes sont à coloniser.
+  Une nouvelle partie se règle en questionnaire : la carte (aléatoire ou France en archipel), puis ses réglages ou la ville, puis les royaumes.
 - **Rendu 3D du moteur web_engine_3D** (le même que web_power) : piliers hexagonaux à flancs blancs, eau animée
   (vagues, reflets, glace), lumière et ombres du jour, brume, post-traitements ; forêts et végétation au vent, montagnes
   enneigées, champs en parcellaire avec sillons, rivières bordées de sable et leurs cascades, liserés des territoires.
@@ -46,7 +49,12 @@ qui s'ouvre dans le navigateur, comme web_conquete.
 - **Époques** : Ancien Régime (1700), Lumières (1750), Révolution et Empire (1789), Révolution industrielle (1816).
   16 technologies (Vauban, fusil à silex, manufactures, Encyclopédie, Gribeauval, pomme de terre, levée en masse,
   coke, machine à vapeur, chemin de fer…) qui changent bâtiments, unités et aspect des villes et des uniformes.
-- **55 bâtiments** en 7 familles (habitat, ressources, artisanat, commerce, services, militaire, expansion),
+- **Des villes en quartiers, à la Civilization VI** : pas de bâtiment seul en ville. Le centre-ville (la case de l'hôtel
+  de ville) et 9 quartiers (résidentiel, zone industrielle, commerciale, port, culte, campus, théâtre, gouvernement, camp
+  militaire), à 3 cases au plus d'un hôtel de ville, chacun avec 6 améliorations au plus (maisons, ateliers, marchés,
+  écoles…) ; le premier fonde le quartier. Les exploitations (bûcheron, ferme, mine, pêcheur…) restent sur leur case.
+  Chaque quartier est dessiné par le moteur, à l'époque de la partie. Les anciennes sauvegardes sont converties.
+- **55 améliorations et exploitations** en 7 familles (habitat, ressources, artisanat, commerce, services, militaire, expansion),
   **10 unités** (milice, mousquetaires, grenadiers, fusiliers, chasseurs, dragons, hussards, cuirassiers, canons),
   chaînes de production, ouvriers, bonheur détaillé, impôts, rangs de ville (Hameau → Cité), colonies.
 - **Rivaux qui jouent avec les mêmes règles que vous** : stocks, production, ouvriers, population, bonheur, famine,
@@ -113,7 +121,8 @@ rapide seulement. Les sauvegardes ne sont jamais touchées. La partie est sauveg
 
 ## Comment jouer
 
-- **Construire** (🏗️) : choisissez un bâtiment, les cases possibles s'éclairent. Les travaux durent quelques mois.
+- **Construire** (🏗️) : choisissez un bâtiment, les cases possibles s'éclairent : un quartier du bon genre qui a de la
+  place, ou une case libre près d'une ville pour en fonder un. Les travaux durent quelques mois.
 - **Fin du mois** : tout se joue, puis le bilan du mois s'affiche (événements, stocks, population, météo à venir).
 - **Armées** (⚔️) : recrutez à la caserne, au haras ou à l'arsenal ; touchez une armée puis « Donner une destination »,
   ou faites un clic droit sur la case visée. Les marches durent plusieurs mois ; neige et boue les ralentissent.
@@ -145,6 +154,7 @@ scripts/binaires.sh, .cmd   l'exécutable dans bin/ : compilé si cargo est là,
 rust/royaumes/        le moteur et le serveur (Rust)
   data/regles.json    bâtiments, unités, technologies, époques, prix (envoyé tel quel à l'interface)
   src/carte.rs        génération de la carte
+  src/france.rs       la carte « France en archipel » (îles-villes, fleuves, massifs)
   src/meteo.rs        calendrier, saisons, météo et ses effets
   src/partie.rs       état de la partie, territoire, construction, armées, chemins
   src/tour.rs         la fin du mois (économie, marches, batailles, événements, victoire)
@@ -165,8 +175,8 @@ web/                  l'interface (index.html, css/, js/) ; images, icônes et r
                       NE PAS MODIFIER ICI : les graphismes se modifient dans web_engine_3D (src/, puis npm run lib), puis
                       `bash outils/maj-graphismes.sh` ; la CI vérifie que ce dossier est identique à lib/ de web_engine_3D
 outils/maj-graphismes.sh   met à jour web/graphismes depuis web_engine_3D (aussi chaque lundi par l'action « graphismes »)
-maquettes/            maquettes 3D validées avant intégration (rendu, armées, guerre, vie des quartiers)
-                      assemblées par `cargo run -p royaumes --features outils --bin maquette_guerre` (ou maquette_quartiers)
+maquettes/            maquettes 3D validées avant intégration (rendu, armées, guerre)
+                      assemblées par `cargo run -p royaumes --features outils --bin maquette_guerre`
 rust/navigateur/       banc d'essai de l'interface dans Chromium (outil de développement, hors bin/ et archives)
 ```
 

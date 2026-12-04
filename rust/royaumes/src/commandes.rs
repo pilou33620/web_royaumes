@@ -93,7 +93,12 @@ pub fn executer(p: &mut Partie, c: &Value) -> Result<Value, String> {
             if p.bat(bid).map(|b| b.proprio) != Some(0) {
                 return Err("Ce bâtiment ne vous appartient pas".into());
             }
-            p.demolir(i)?;
+            // « batiment » : une amélioration précise du quartier de la case ; sinon la dernière, puis le quartier vide
+            match c.get("batiment").and_then(Value::as_u64) {
+                Some(b) if p.bat(b as u32).is_some_and(|x| x.case == i && x.proprio == 0) => p.demolir_bat(b as u32)?,
+                Some(_) => return Err("Rien à démolir".into()),
+                None => p.demolir(i)?,
+            }
             p.recalculer_routes();
             ok("Démoli (la moitié des matériaux est récupérée)")
         }
@@ -844,7 +849,10 @@ mod essais {
         let bois = p.joueur().stock["bois"] + p.carte.cases[c].arbres as f64 * 3.0;
         assert!(executer(&mut p, &json!({"action": "construire", "cle": "cabane", "case": c})).is_ok());
         assert_eq!(p.joueur().stock["bois"], bois - 15.0);
-        assert!(executer(&mut p, &json!({"action": "construire", "cle": "cabane", "case": c})).is_err());
+        // une seconde chaumière entre dans le quartier résidentiel fondé par la première ; une scierie, non
+        assert!(executer(&mut p, &json!({"action": "construire", "cle": "cabane", "case": c})).is_ok());
+        assert!(executer(&mut p, &json!({"action": "construire", "cle": "scierie", "case": c})).is_err());
+        assert_eq!(p.ameliorations(c).count(), 2);
         // déplacer l'armée d'une case
         let a = p.armees.iter().find(|a| a.proprio == 0).unwrap().clone();
         let v = p.carte.voisins(a.case).into_iter().find(|&x| p.praticable(x)).unwrap();
@@ -889,9 +897,11 @@ mod essais {
         let v: Vec<&str> = r["batiments"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
         assert!(v.contains(&"cabane"), "{v:?}");
         assert!(!v.contains(&"palais"), "pas au-dessus du rang de la capitale");
+        // sur l'hôtel de ville : ce qui va au centre-ville
         let cap = p.villes[0].case;
         let r = executer(&mut p, &json!({"action": "batiments_ici", "case": cap})).unwrap();
-        assert!(r["batiments"].as_array().unwrap().is_empty(), "case occupée");
+        let v: Vec<&str> = r["batiments"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+        assert!(v.contains(&"puits") && !v.contains(&"cabane"), "{v:?}");
     }
 
     #[test]

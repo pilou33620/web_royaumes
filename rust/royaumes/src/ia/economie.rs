@@ -418,7 +418,7 @@ fn emplacement(p: &mut Partie, id: i32, cle: &str, q: &Qualite) -> Option<(usize
     let mut cases: Vec<(usize, usize)> = Vec::new();
     for &(centre, niveau) in &villes {
         for c in p.carte.rayon(centre, niveau as i32 + 4) {
-            if !cases.iter().any(|x| x.0 == c) && p.carte.cases[c].proprio == id && p.carte.cases[c].bat.is_none() && p.peut_construire(cle, c, id).is_ok() && p.connait(id, c) {
+            if !cases.iter().any(|x| x.0 == c) && p.carte.cases[c].proprio == id && p.peut_construire(cle, c, id).is_ok() && p.connait(id, c) {
                 cases.push((c, centre));
             }
         }
@@ -441,6 +441,10 @@ fn emplacement(p: &mut Partie, id: i32, cle: &str, q: &Qualite) -> Option<(usize
         let k = &p.carte.cases[c];
         let mult = multiplicateur_site(p, cle, c);
         let mut s = mult * 4.0 - p.carte.dist(c, centre) as f64 * if d.cat == "habitat" { 1.2 } else { 0.6 };
+        // un quartier qui a encore de la place plutôt qu'un nouveau
+        if d.quartier.is_some() && p.quartier_sur(c).is_some() {
+            s += 3.0;
+        }
         if cle == "bucheron" {
             // des bois, et de la terre libre autour où un forestier replantera
             let libre = p.carte.voisins(c).iter().filter(|&&x| matches!(p.carte.cases[x].t, Terrain::Plaine | Terrain::Colline) && p.carte.cases[x].bat.is_none()).count() as f64;

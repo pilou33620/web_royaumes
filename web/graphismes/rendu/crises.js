@@ -4,9 +4,14 @@
 //   reflets(groupe, points)                  l'éclat du soleil sur des panneaux solaires, selon le soleil et le regard ;
 //   blackout(x, z) / retablir() / eteint(x, z)  la carte qui s'éteint par vagues depuis le point de défaillance, puis se rallume.
 // panache et chute s'appellent à chaque image (ou presque) avec une clé : sans nouvel appel pendant une seconde, ils s'éteignent seuls.
-import { THREE, scene, chaqueImage, cam, camera, soleil, pres, hache, qualite } from './scene.js';
+import { THREE, scene, chaqueImage, camera, soleil, pres, hache, qualite } from './scene.js';
 import { climat, bouffee } from './vie.js';
 import { sillage } from './eau.js';
+import { geoDe, PAL } from '../engine/models.js';
+import { surfaceMaterial } from '../engine/shared.js';
+
+// un éclat sans éclairage, en couleurs par sommet comme LUEUR (Maquette.js), mais en mélange additif : le noir n'ajoute rien, le clair rayonne (halo du rendu)
+const matEclat = () => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
 
 const maintenant = () => performance.now() / 1000;
 
@@ -20,8 +25,10 @@ export function panache(cle, x, y, z, { genre = 'vapeur', force = 1 } = {}) {
 }
 
 // ------------------------------------------------------------------ chutes d'eau des barrages : des filets qui tombent en arc, de l'écume au pied
-const NCH = 400, GOUTTE = new THREE.BoxGeometry(0.012, 0.05, 0.012);
-const CHUTES_M = new THREE.InstancedMesh(GOUTTE, new THREE.MeshBasicMaterial({ color: 0xe6f4fb, transparent: true, opacity: 0.8, depthWrite: false }), NCH);
+// (des filets à facettes dans le matériau des surfaces du moteur : ils prennent la lumière, la brume et la nuit)
+const NCH = 400, GOUTTE = geoDe(g => { g.cyl(0.004, 0.007, 0.05, 5, 0xe6f4fb, { y: -0.025 }); g.ball(0.008, 0xffffff, { y: -0.025 }); });
+const M_GOUTTE = surfaceMaterial({ snow: false, roughness: 0.2 }); M_GOUTTE.flatShading = true; M_GOUTTE.setValues({ transparent: true, opacity: 0.85, depthWrite: false });
+const CHUTES_M = new THREE.InstancedMesh(GOUTTE, M_GOUTTE, NCH);
 CHUTES_M.count = 0; CHUTES_M.frustumCulled = false; scene.add(CHUTES_M);
 const CHUTES = new Map();
 /** A, B : le haut et le pied de la chute (THREE.Vector3, repère du plateau) ; debit de 0 à 1 ; larg : la largeur du déversoir. */
@@ -32,19 +39,14 @@ export function chute(cle, A, B, { debit = 0.5, larg = 0.3 } = {}) {
 }
 
 // ------------------------------------------------------------------ reflets du soleil sur les panneaux (inclinés de 0,5 rad vers +z, comme BAT.solaire)
-const TACHE = (() => {
-  const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'), d = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-  d.addColorStop(0, '#fff'); d.addColorStop(0.25, 'rgba(255,255,240,.7)'); d.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = d; g.fillRect(0, 0, 32, 32);
-  return new THREE.CanvasTexture(c);
-})();
-const M_REFLET = new THREE.PointsMaterial({ map: TACHE, size: 0.32, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-const REFLETS = [];
+// (un petit éclat à facettes par panneau, dont la couleur suit le reflet)
+const M_REFLET = matEclat(); M_REFLET.color.setScalar(1.6);
+const REFLETS = [], NS_E = 24;  // (sommets d'un éclat : un octaèdre)
 /** points : [[x, y, z]] dans le repère local du groupe (un par panneau) ; l'éclat est ajouté au groupe et le suit. */
 export function reflets(groupe, points) {
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(points.length * 3).fill(0), 3));
-  const o = new THREE.Points(geo, M_REFLET); o.frustumCulled = false; o.renderOrder = 3; groupe.add(o);
+  const r = 0.05 / (groupe.scale.x || 1);  // (le groupe est réduit à l'échelle du plateau : l'éclat y mesure 0,05)
+  const geo = geoDe(g => { for (const [x, y, z] of points) g.add(new THREE.OctahedronGeometry(r), 0, { x, y, z, sy: 0.35 }); });
+  const o = new THREE.Mesh(geo, M_REFLET); o.frustumCulled = false; o.renderOrder = 3; o.userData.points = points; groupe.add(o);
   REFLETS.push(o);
   return o;
 }
@@ -64,8 +66,10 @@ export function eteint(x, z) {
   return panne.retour === null || d > (t - panne.retour) * VITESSE;
 }
 export const enBlackout = () => !!panne && panne.retour === null;
-const ONDE = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 72).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+// l'onde : un liseré lumineux au sol et son petit front dressé, aux teintes du moteur (bleu des vitres, puis jaune des lampes)
+const ONDE = new THREE.Mesh(geoDe(g => { g.add(new THREE.RingGeometry(0.94, 1, 72).rotateX(-Math.PI / 2), 0xffffff); g.add(new THREE.CylinderGeometry(1, 1, 0.012, 72, 1, true), 0xffffff, { y: 0.006 }); }), matEclat());
+ONDE.material.side = THREE.DoubleSide;
+const C_COUPE = new THREE.Color(PAL.glass), C_RETOUR = new THREE.Color(PAL.yellow);
 ONDE.visible = false; ONDE.renderOrder = 3; scene.add(ONDE);
 
 const _p = new THREE.Vector3(), _n = new THREE.Vector3(), _l = new THREE.Vector3(), _v = new THREE.Vector3(), _r = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
@@ -114,12 +118,12 @@ chaqueImage((dt, t) => {
     o.parent.getWorldQuaternion(_q);
     _n.set(0, Math.cos(tilt), Math.sin(tilt)).applyQuaternion(_q);
     _r.copy(_n).multiplyScalar(2 * _n.dot(_l)).sub(_l);  // la lumière réfléchie
-    const pos = o.geometry.attributes.position, col = o.geometry.attributes.color;
-    for (let k = 0; k < pos.count; k++) {
-      o.localToWorld(_p.fromBufferAttribute(pos, k));
+    const pts = o.userData.points, col = o.geometry.attributes.color;
+    for (let k = 0; k < pts.length; k++) {
+      o.localToWorld(_p.fromArray(pts[k]));
       _v.subVectors(camera.position, _p).normalize();
       const e = Math.max(0, _r.dot(_v)) ** 12 * 1.6 + Math.max(0, Math.sin(now * 2.3 + k * 1.7)) ** 30 * 0.5;  // l'éclat, et un scintillement de temps en temps
-      const a = Math.min(1, e) * jour; col.setXYZ(k, a, a, a * 0.9);
+      const a = Math.min(1, e) * jour; for (let v = k * NS_E; v < (k + 1) * NS_E; v++) col.setXYZ(v, a, a, a * 0.9);
     }
     col.needsUpdate = true;
   }
@@ -129,7 +133,7 @@ chaqueImage((dt, t) => {
     if (panne.retour !== null && r > 80) { panne = null; ONDE.visible = false; }
     else {
       ONDE.visible = r < 40; ONDE.position.set(panne.x, 0.06, panne.z); ONDE.scale.setScalar(Math.max(0.01, r));
-      ONDE.material.color.setHex(panne.retour === null ? 0x9fd0ff : 0xffd27a); ONDE.material.opacity = 0.7 * Math.max(0, 1 - r / 40);
+      ONDE.material.color.copy(panne.retour === null ? C_COUPE : C_RETOUR).multiplyScalar(1.5); ONDE.material.opacity = 0.7 * Math.max(0, 1 - r / 40);
     }
   }
 });

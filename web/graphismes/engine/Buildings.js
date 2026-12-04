@@ -6,7 +6,7 @@ import { MODELS, Geo, vehicleGeo, PAL, STYLE } from './models.js';
 import { MeshBuilder } from './Terrain.js';
 import { makeRng, clamp } from './noise.js';
 import { surfaceMaterial, U } from './shared.js';
-import { CORNERS } from './hex.js';
+import { CORNERS, routeLiee } from './hex.js';
 
 /** Catalogue : tout ce qui peut être posé. energy > 0 = production. */
 export const CATALOG = {
@@ -19,8 +19,10 @@ export const CATALOG = {
   usine:      { name: 'Usine',             cat: 'industrie', energy: -4, variants: 2 },
   mine:       { name: 'Mine de cristaux',  cat: 'industrie', energy: -2 },
   chimie:     { name: 'Complexe chimique', cat: 'industrie', energy: -6 },
-  maisons:    { name: 'Maisons',           cat: 'ville',     energy: -1, variants: 4, pop: 40 },
-  immeubles:  { name: 'Immeubles',         cat: 'ville',     energy: -3, variants: 3, pop: 160 },
+  composants: { name: 'Usine de composants', cat: 'industrie', energy: -8 },
+  cartes:     { name: 'Usine de cartes électroniques', cat: 'industrie', energy: -3 },
+  maisons:    { name: 'Maisons',           cat: 'ville',     energy: -1, variants: 5, pop: 40 },
+  immeubles:  { name: 'Immeubles',         cat: 'ville',     energy: -3, variants: 5, pop: 160 },
   tours:      { name: 'Tours',             cat: 'ville',     energy: -6, variants: 3, pop: 450 },
   gratteciel: { name: 'Gratte-ciel',       cat: 'ville',     energy: -10, variants: 2, pop: 1200 },
   port:       { name: 'Port',              cat: 'ville',     energy: -2, rule: 'coast' },
@@ -71,6 +73,13 @@ class Lot {
 const UPV = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 
+/** Ce qu'un type est : 'quartier' (Quartiers.js : une case de ville entière), 'unite' (armée, agent, défense : pas un bâtiment)
+ *  ou 'batiment' (un bâtiment seul). */
+export const genre = (type) => (CATALOG[type]?.cat === 'quartiers' ? 'quartier' : CATALOG[type]?.unite ? 'unite' : 'batiment');
+/** Les contenus qu'un jeu peut demander au moteur (engine.contenu) : ce qu'il pose et propose. Les unités vont avec tous. */
+export const CONTENUS = { quartiers: 'Quartiers seuls', batiments: 'Bâtiments seuls', tous: 'Quartiers et bâtiments' };
+export const accepte = (contenu, type) => { const g = genre(type); return g === 'unite' || !CONTENUS[contenu] || contenu === 'tous' || (contenu === 'quartiers') === (g === 'quartier'); };
+
 export class Buildings {
   constructor(engine) {
     this.e = engine;
@@ -98,6 +107,9 @@ export class Buildings {
     }
   }
 
+  /** Style des maisons : 'moderne' (par défaut : cinq variantes mêlées), une seule variante ('villa', 'cube', 'patio', 'duplex', 'pente') ou 'classique'. */
+  setHouseStyle(style) { if (STYLE.houses === style) return; STYLE.houses = style; this.resetModels(); this.e.emit('plotstyle', STYLE.plots); }
+
   /** Style des parcelles : 'goudron' (asphalte + liseré orange) ou 'herbe' (posé sur le terrain). */
   setPlotStyle(style) {
     if (STYLE.plots === style && this._styled) return;
@@ -118,6 +130,7 @@ export class Buildings {
 
   canPlace(cell, type) {
     if (!cell || cell.h < 0 || cell.lava || cell.building || cell.road || cell.rail || cell.reserve) return false; // reserve : un ouvrage d'Anciens.js
+    if (!accepte(this.e.contenu, type)) return false; // (un jeu en « quartiers seuls » ne pose pas de bâtiment seul, et l'inverse)
     const def = CATALOG[type];
     if (def.rule === 'coast' && !cell.coast) return false;
     return true;
@@ -252,13 +265,14 @@ export class Buildings {
     const night = U.uNight.value;
     // Fenêtres : bleutées le jour, chaudes et lumineuses la nuit (au-delà de 1 → halo)
     this.winMat.color.setRGB(0.42 + night * 1.5, 0.5 + night * 1.2, 0.6 + night * 0.7);
-    this.neonMat.color.setScalar(1 + night * 1.1);
+    this.neonMat.color.setScalar(1 + night * 1.6);
     // Animation de construction
     for (const it of this.items.values()) if (t - it.born < 0.75) this.dirty.add(it.type);
     for (const type of this.dirty) this.rebuild(type);
     this.dirty.clear();
 
-    const wind = this.e.weather?.s.wind ?? 0.4;
+    const wind = this.e.weather?.s.wind ?? 0.4, ws = this.e.weather?.s;
+    const pluie = ws ? Math.min(1, Math.max(ws.rain, ws.snow * 0.6, ws.hail, ws.storm)) * 1.1 : 0; // part des passants qui ouvrent leur parapluie (pluie, neige, grêle, orage)
     const m4 = new THREE.Matrix4(), pm = new THREE.Matrix4(), rm = new THREE.Matrix4(), v3 = new THREE.Vector3();
     const P = this.e.particles;
     for (const type in this.meshes) for (const m of this.meshes[type]) {
@@ -268,8 +282,9 @@ export class Buildings {
         const d = p.def;
         const sp = d.speed === 'wind' ? 2 + wind * 14 : d.speed === 'windfast' ? 0.6 + wind * 6 : d.speed;
         m.list.forEach((it, i) => {
+          if (d.parapluie != null && (d.parapluie + it.phase * 0.16) % 1 >= pluie) { p.inst.setMatrixAt(i, m4.makeScale(0, 0, 0)); return; } // parapluie fermé (le seuil varie d'une case à l'autre)
           this.baseMatrix(it, m4);
-          if (d.move) { p.inst.setMatrixAt(i, m4.multiply(d.move(t + it.phase, rm))); return; } // mouvement propre à la pièce
+          if (d.move) { p.inst.setMatrixAt(i, m4.multiply(d.move(t + it.phase, rm, wind))); return; } // mouvement propre à la pièce
           pm.makeTranslation(d.pivot[0], d.pivot[1], d.pivot[2]);
           const a = t * sp + it.phase;
           if (d.axis === 'z') rm.makeRotationZ(a); else if (d.axis === 'x') rm.makeRotationX(a); else rm.makeRotationY(a);
@@ -332,6 +347,9 @@ function stopTexture() {
   return t;
 }
 
+/** La case voisine nb porte-t-elle un quartier (Quartiers.js) de plain-pied avec c ? */
+export const quartierVoisin = (c, nb) => !!nb?.building && CATALOG[nb.building.type]?.cat === 'quartiers' && Math.abs(nb.h - c.h) < 0.05;
+
 export class Roads {
   constructor(engine, neonMat, winMat) {
     this.e = engine;
@@ -345,7 +363,7 @@ export class Roads {
     this.poleGeo = pole.build();
     this.headGeo = new Geo().box(0.045, 0.02, 0.06, 0xffe0a8, { y: 0.315, z: 0.1 }).build();
     this.stopMat = new THREE.MeshBasicMaterial({ map: stopTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-    this.stopGeo = new THREE.PlaneGeometry(0.2, 0.1).rotateX(-Math.PI / 2);
+    this.stopGeo = new THREE.PlaneGeometry(0.1, 0.05).rotateX(-Math.PI / 2); // tient dans une voie (de l'axe au liseré : ~11 cm sur l'herbe)
   }
 
   rebuild() {
@@ -354,9 +372,11 @@ export class Roads {
     const grid = this.e.grid; if (!grid) return;
     const body = new MeshBuilder(), neon = new MeshBuilder();
     const grassy = STYLE.plots === 'herbe', dirt = STYLE.roads === 'terre'; // terre : chemin nu, sans marquage ni lampadaire
-    const asph = new THREE.Color(dirt ? 0xb39a72 : grassy ? 0x7a7088 : PAL.asph), paint = new THREE.Color(0xf4efe6), edge = new THREE.Color(grassy ? 0xb8b0c4 : 0xffb36b);
-    const UP = [0, 1, 0], W = 0.17, MID = 0.866;
+    const asph = new THREE.Color(dirt ? 0xb39a72 : grassy ? 0x807b76 /* gris chaud : le violet tranchait sur l'herbe */ : PAL.asph), paint = new THREE.Color(grassy ? 0xf2c84a : 0xf4efe6), edge = new THREE.Color(grassy ? 0xd8a070 : 0xffb36b);
+    const UP = [0, 1, 0], W = grassy ? 0.135 : 0.17, MID = 0.866; // sur l'herbe : route (ligne jaune) ou chemin de terre, fins
     const stops = [];
+    // STOP au sol : dans la voie de droite, entre l'axe (±1,2 cm) et le liseré (à W − 3,5 cm), avec 0,6 cm de marge de chaque côté
+    const LARG = W - 0.035 - 0.012 - 0.012, VOIE = 0.012 + 0.006 + LARG / 2;
     // Bande le long d'une polyligne, entre les décalages w0 et w1 (à gauche/droite de la tangente)
     const strip = (pl, s0, s1, w0, w1, y, b, col, step = 0.05) => {
       const n = Math.max(1, Math.ceil((s1 - s0) / step));
@@ -375,17 +395,27 @@ export class Roads {
       strip(pl, sStart, pl.L - sEnd, -W + 0.012, -W + 0.035, y + 0.002, neon, edge);
       for (let s = sStart + 0.08; s < pl.L - sEnd - 0.08; s += 0.22) strip(pl, s, s + 0.09, -0.012, 0.012, y + 0.002, body, paint, 0.09);
     };
+    // disque de chaussée (carrefour, bout d'impasse) : rond, un hexagone faisait un nœud anguleux
+    const disque = (c, y, r, col = asph) => { for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8, b = a + Math.PI / 8; body.tri([c.x, y, c.z], [c.x + Math.cos(a) * r, y, c.z + Math.sin(a) * r], [c.x + Math.cos(b) * r, y, c.z + Math.sin(b) * r], col, col, col, UP); } };
+    const blanc = new THREE.Color(0xf4f1ea), pelouse = new THREE.Color(0x6aa548);
+    const ilot = (c, y) => { // rond-point : îlot de pelouse surélevé, bordure blanche
+      const r = 0.115, hh = 0.022;
+      for (let i = 0; i < 16; i++) {
+        const a = i * Math.PI / 8, b = a + Math.PI / 8, A = [c.x + Math.cos(a) * r, c.z + Math.sin(a) * r], B = [c.x + Math.cos(b) * r, c.z + Math.sin(b) * r];
+        body.quad([A[0], y, A[1]], [B[0], y, B[1]], [B[0], y + hh, B[1]], [A[0], y + hh, A[1]], blanc, blanc, blanc, blanc, [Math.cos(a + Math.PI / 16), 0, Math.sin(a + Math.PI / 16)]);
+      }
+      disque(c, y + hh, r, blanc); disque(c, y + hh + 0.001, r - 0.014, pelouse);
+    };
     const lamp = (x, z, y, ry) => { if (!dirt) this.lamps.push({ x, y, z, ry }); };
 
     for (const c of grid.cells) {
       if (!c.road) continue;
       const y = c.h + 0.014;
       const con = [];
-      c.n.forEach((nb, i) => { if (nb && nb.road && Math.abs(nb.h - c.h) <= 0.3) con.push(i); });
+      c.n.forEach((nb, i) => { if (routeLiee(c, nb) || quartierVoisin(c, nb)) con.push(i); }); // (une route entre dans le quartier voisin : ses rues sortent au milieu de chaque bord)
       const mid = (i) => { const a = Math.PI / 3 * i; return [c.x + Math.cos(a) * MID, c.z + Math.sin(a) * MID]; };
       if (con.length === 0) {
-        const ring = CORNERS.map(([x, z]) => [c.x + x * 0.24, y, c.z + z * 0.24]);
-        for (let i = 0; i < 6; i++) body.tri([c.x, y, c.z], ring[i], ring[(i + 1) % 6], asph, asph, asph, UP);
+        disque(c, y, 0.24);
       } else if (con.length === 2) {
         // Virage lissé (courbe de Bézier passant près du centre)
         const A = mid(con[0]), B = mid(con[1]), pts = [];
@@ -399,18 +429,21 @@ export class Roads {
       } else {
         // Impasse ou carrefour : branches depuis le centre
         const junction = con.length >= 3;
+        if (!junction) disque(c, y, W);
+        const rond = con.length >= 4 && !dirt; // 4 branches et plus : rond-point, on y cède le passage au lieu de marquer l'arrêt
         if (junction) {
-          const ring = CORNERS.map(([x, z]) => [c.x + x * 0.3, y, c.z + z * 0.3]);
-          for (let i = 0; i < 6; i++) body.tri([c.x, y, c.z], ring[i], ring[(i + 1) % 6], asph, asph, asph, UP);
+          disque(c, y, 0.24);
+          if (rond) ilot(c, y);
         }
         for (const i of con) {
           const M = mid(i), pl = polyline([[c.x, c.z], M]);
           dressed(pl, y, junction ? 0.42 : 0.12, 0);
-          if (junction && !dirt) {
+          if (rond) for (let k = 0; k < 4; k++) strip(pl, 0.3, 0.33, 0.012 + k * 0.03, 0.03 + k * 0.03, y + 0.003, body, paint, 0.03); // cédez le passage (ligne pointillée)
+          else if (junction && !dirt) {
             // Ligne d'arrêt + passage piéton
             strip(pl, 0.3, 0.33, 0.0, W - 0.02, y + 0.003, body, paint, 0.03);
-            for (let k = -3; k <= 3; k++) { const o = k * 0.045; strip(pl, 0.35, 0.41, o - 0.014, o + 0.014, y + 0.003, body, paint, 0.06); }
-            const p = pl.at(0.52); stops.push({ x: p.x + p.tz * 0.085, y: y + 0.004, z: p.z - p.tx * 0.085, ry: Math.atan2(p.tx, p.tz) }); // voie de droite, lisible en arrivant
+            for (let K = Math.floor((W - 0.045) / 0.032), k = -K; k <= K; k++) { const o = k * 0.032; strip(pl, 0.35, 0.41, o - 0.01, o + 0.01, y + 0.003, body, paint, 0.06); } // (les bandes restent entre les liserés : |o| + 1 cm < W − 3,5 cm)
+            const p = pl.at(0.47); stops.push({ x: p.x + p.tz * VOIE, y: y + 0.004, z: p.z - p.tx * VOIE, ry: Math.atan2(p.tx, p.tz) }); // voie de droite, lisible en arrivant, avant le premier tiret de l'axe
           }
           if (!junction || (c.i + i) % 2 === 0) { const p = pl.at(0.6); lamp(p.x - p.tz * (W + 0.08), p.z + p.tx * (W + 0.08), y, Math.atan2(p.tz, -p.tx)); }
         }
@@ -429,7 +462,7 @@ export class Roads {
     // Marquages STOP
     if (stops.length) {
       const im = new THREE.InstancedMesh(this.stopGeo, this.stopMat, stops.length), m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
-      stops.forEach((st, i) => { q.setFromAxisAngle(UPV, st.ry); m4.compose(_p.set(st.x, st.y, st.z), q, _s.set(1, 1, 1)); im.setMatrixAt(i, m4); });
+      stops.forEach((st, i) => { q.setFromAxisAngle(UPV, st.ry); m4.compose(_p.set(st.x, st.y, st.z), q, _s.set(LARG / 0.1, 1, LARG / 0.1)); im.setMatrixAt(i, m4); });
       im.frustumCulled = false; im.renderOrder = 3;
       this.group.add(im);
     }
@@ -525,7 +558,7 @@ export class PowerLines {
       const ang = Math.atan2(nx.z - pv.z, nx.x - pv.x);
       const off = c.building ? 0.42 : 0; // au centre de sa case gardée ; au bord de la parcelle quand il dessert un bâtiment
       const x = c.x + Math.cos(ang + Math.PI / 2) * off, z = c.z + Math.sin(ang + Math.PI / 2) * off;
-      this.pylons.push({ x, y: c.h, z, ry: -ang, wood, bout: i === 0 || i === pts.length - 1 });
+      this.pylons.push({ x, y: c.h, z, ry: -ang - Math.PI / 2 /* consoles (axe x du modèle) en travers de la ligne, là où pendent les câbles */, wood, bout: i === 0 || i === pts.length - 1 });
       const s = new THREE.Vector3(Math.cos(ang + Math.PI / 2), 0, Math.sin(ang + Math.PI / 2));
       tops.push([new THREE.Vector3(x, c.h + 0.93, z).addScaledVector(s, 0.23), new THREE.Vector3(x, c.h + 0.93, z).addScaledVector(s, -0.23)]);
     });

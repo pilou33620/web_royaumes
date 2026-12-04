@@ -9,14 +9,14 @@ import { clamp, lerp, smoothstep } from './noise.js';
 
 const K = (h, o) => ({ h, ...o });
 export const KEYS = [
-  K(0,  { zen: 0x0b0d2e, hor: 0x2c2f7a, fog: 0x2b2e76, sun: 0x7d8cff, sunI: 0.6, hs: 0x5a63c9, hg: 0x1c1840, hi: 1.05, deep: 0x141c66, shal: 0x2d58a8, night: 1, bloom: 0.6, tint: 0x8088ff, sat: 1.14, exp: 1.05 }),
+  K(0,  { zen: 0x100c3a, hor: 0x3a2c8c, fog: 0x3a2f8a, sun: 0x8c9cff, sunI: 0.95, hs: 0x7a70e8, hg: 0x2a1e5c, hi: 1.5, deep: 0x141c66, shal: 0x2d58a8, night: 1, bloom: 0.85, tint: 0x9088ff, sat: 1.25, exp: 1.2 }),
   K(5,  { zen: 0x5d62b4, hor: 0xd59cc2, fog: 0xd3a2c6, sun: 0xff9e86, sunI: 1.3, hs: 0xd6a8d8, hg: 0x553a66, hi: 1.1, deep: 0x34509e, shal: 0x6fc8d2, night: 0.5, bloom: 0.55, tint: 0xffb0d0, sat: 1.08, exp: 1.0 }),
-  K(7,  { zen: 0x9fb2e6, hor: 0xf3c4d2, fog: 0xf0c3d1, sun: 0xffc4a2, sunI: 2.4, hs: 0xf6d0dc, hg: 0x7a5a70, hi: 1.2, deep: 0x2f62b0, shal: 0x7fd8d2, night: 0.04, bloom: 0.42, tint: 0xffc8dc, sat: 1.06, exp: 1.0 }),
-  K(10, { zen: 0x5d9fe8, hor: 0xbdd8f2, fog: 0xc6ddf2, sun: 0xfff0dc, sunI: 3.0, hs: 0xd3e6ff, hg: 0x7c8a6a, hi: 1.25, deep: 0x1d60b8, shal: 0x5cd8d0, night: 0, bloom: 0.3, tint: 0xe2ecff, sat: 1.08, exp: 1.0 }),
-  K(13, { zen: 0x4f93e6, hor: 0xcfe3f6, fog: 0xd4e6f6, sun: 0xfffaf0, sunI: 3.3, hs: 0xe1eeff, hg: 0x86906e, hi: 1.3, deep: 0x1a5fb6, shal: 0x58dccf, night: 0, bloom: 0.28, tint: 0xffffff, sat: 1.05, exp: 1.0 }),
-  K(17, { zen: 0x8fa8d8, hor: 0xf6d7a6, fog: 0xf3d3a2, sun: 0xffc070, sunI: 2.8, hs: 0xffe2b8, hg: 0x806050, hi: 1.15, deep: 0x5458c4, shal: 0x86b8d8, night: 0, bloom: 0.42, tint: 0xffe0b0, sat: 1.1, exp: 1.0 }),
+  K(7,  { zen: 0x9fb2e6, hor: 0xf8c6d8, fog: 0xf6c0d6, sun: 0xffc4a2, sunI: 2.4, hs: 0xf8c8e4, hg: 0x7a5a70, hi: 1.2, deep: 0x2f62b0, shal: 0x7fd8d2, night: 0.04, bloom: 0.5, tint: 0xffc0dc, sat: 1.06, exp: 1.0, haze: 0.28 }),
+  K(10, { zen: 0x3f8eea, hor: 0xa8ccf4, fog: 0x9cc6f2, sun: 0xffecc8, sunI: 3.0, hs: 0xc6c8ff, hg: 0xb0a8a0, hi: 1.9, deep: 0x1d60b8, shal: 0x5cd8d0, night: 0, bloom: 0.3, tint: 0xe2ecff, sat: 1.08, exp: 1.0, haze: 0.4 }),
+  K(13, { zen: 0x2f80ea, hor: 0xbcdcf8, fog: 0xd8e8f6, sun: 0xfff2d2, sunI: 3.0, hs: 0xccccff, hg: 0xb8b0a6, hi: 2.0, deep: 0x1a5fb6, shal: 0x58dccf, night: 0, bloom: 0.28, tint: 0xffffff, sat: 1.05, exp: 1.0 }),
+  K(17, { zen: 0x8fa8d8, hor: 0xffd88c, fog: 0xffd488, sun: 0xffb040, sunI: 3.3, hs: 0xd0b0ff, hg: 0xa08878, hi: 1.6, deep: 0x5458c4, shal: 0x86b8d8, night: 0, bloom: 0.5, tint: 0xffd488, sat: 1.2, exp: 1.0, haze: 0.3 }),
   K(19, { zen: 0x6a6ab8, hor: 0xf5a98a, fog: 0xe8a890, sun: 0xff8a5a, sunI: 1.8, hs: 0xe8a8b8, hg: 0x5a3a58, hi: 1.05, deep: 0x3a64a8, shal: 0x6cc4cc, night: 0.3, bloom: 0.6, tint: 0xffb8a0, sat: 1.12, exp: 1.0 }),
-  K(21, { zen: 0x2c2c86, hor: 0x7466c8, fog: 0x6c62c0, sun: 0xb07aff, sunI: 0.9, hs: 0x8278e0, hg: 0x2c2458, hi: 1.05, deep: 0x1e2a82, shal: 0x3a6ab8, night: 0.85, bloom: 0.6, tint: 0xa090ff, sat: 1.15, exp: 1.05 }),
+  K(21, { zen: 0x2c2c86, hor: 0x7466c8, fog: 0x7060c8, sun: 0xb07aff, sunI: 0.9, hs: 0x9080f0, hg: 0x2c2458, hi: 1.3, deep: 0x1e2a82, shal: 0x3a6ab8, night: 0.85, bloom: 0.75, tint: 0xa090ff, sat: 1.22, exp: 1.12 }),
 ];
 KEYS.push({ ...KEYS[0], h: 24 });
 
@@ -32,7 +32,7 @@ export const PRESETS = [
 ];
 
 const COLOR_KEYS = ['zen', 'hor', 'fog', 'sun', 'hs', 'hg', 'deep', 'shal', 'tint'];
-const NUM_KEYS = ['sunI', 'hi', 'night', 'bloom', 'sat', 'exp'];
+const NUM_KEYS = ['sunI', 'hi', 'night', 'bloom', 'sat', 'exp', 'haze']; // haze : voile d'air (lointains noyés dans la couleur de la brume)
 
 export class Ambiance {
   constructor(engine) {
@@ -48,7 +48,7 @@ export class Ambiance {
     this.sun.castShadow = true;
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.03;
-    this.sun.shadow.radius = 3;
+    this.sun.shadow.radius = 6;
     scene.add(this.sun, this.sun.target);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x445544, 1.2);
     scene.add(this.hemi);
@@ -94,7 +94,7 @@ export class Ambiance {
     const st = t * t * (3 - 2 * t);
     const ca = new THREE.Color(), cb = new THREE.Color();
     for (const k of COLOR_KEYS) this.s[k].copy(ca.setHex(a[k])).lerp(cb.setHex(b[k]), st);
-    for (const k of NUM_KEYS) this.s[k] = lerp(a[k], b[k], st);
+    for (const k of NUM_KEYS) this.s[k] = lerp(a[k] ?? 0, b[k] ?? 0, st);
   }
 
   update(dt) {
@@ -105,7 +105,7 @@ export class Ambiance {
 
     // Direction du soleil (jour) / de la lune (nuit)
     const dayT = (this.hour - 6) / 12;
-    const elev = 0.12 + Math.max(0, Math.sin(dayT * Math.PI)) * 0.95;
+    const elev = 0.12 + Math.max(0, Math.sin(dayT * Math.PI)) * 0.68; // soleil assez bas : ombres longues
     const az = dayT * Math.PI + 0.6;
     const dayDir = new THREE.Vector3(Math.cos(az) * Math.cos(elev), Math.sin(elev), Math.sin(az) * Math.cos(elev) * 0.6 + 0.4).normalize();
     const moonDir = new THREE.Vector3(-0.45, 0.75, -0.35).normalize();
@@ -170,7 +170,7 @@ export class Ambiance {
     fog.color.copy(s.fog);
     e.scene.background.copy(s.hor);
     const d = rig ? rig.dist : 40;
-    const thick = clamp(W.fog * 0.8 + W.rain * 0.3 + W.snow * 0.4 + (W.dust || 0) * 0.3, 0, 1);
+    const thick = clamp(W.fog * 0.8 + W.rain * 0.3 + W.snow * 0.4 + (W.dust || 0) * 0.3 + s.haze, 0, 1);
     // Vue rasante : on dégage l'horizon (le brouillard recule, le ciel et les nuages apparaissent)
     const low = rig ? 1 - smoothstep(0.12, 0.5, rig.pitch()) : 0;
     this.low = low;
@@ -190,8 +190,8 @@ export class Ambiance {
     // Brume de vallée : forte à l'aube, présente la nuit, renforcée par la brume / la pluie
     const h = this.hour;
     const dawnMist = Math.max(0, 1 - Math.abs(h - 6.6) / 2.6);
-    U.uHFog.value = clamp(0.1 + dawnMist * 0.5 + s.night * 0.12 + (W.fog || 0) * 0.55 + (W.rain || 0) * 0.12 - (W.heat || 0) * 0.15 - (W.dust || 0) * 0.1, 0, 1);
-    U.uHFogTop.value = 0.75 + (W.fog || 0) * 0.9 + dawnMist * 0.3;
+    U.uHFog.value = clamp(0.22 + dawnMist * 0.18 + s.night * 0.12 + (W.fog || 0) * 0.55 + (W.rain || 0) * 0.12 - (W.heat || 0) * 0.15 - (W.dust || 0) * 0.1, 0, 1);
+    U.uHFogTop.value = 1.0 + (W.fog || 0) * 0.9 + dawnMist * 0.8; // à l'aube, la brume monte jusqu'aux plateaux
     U.uHFog.value *= 1 - (this.low || 0) * 0.75 * (1 - (W.fog || 0));
   }
 }

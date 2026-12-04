@@ -1,7 +1,8 @@
 // ─────────────────────────────────────────────────────────────
 //  Post-traitement : occlusion ambiante (GTAO, qualités Haute/Ultra), rayons de soleil,
 //  halo (bloom), tonemapping, puis finition : saturation, teinte d'ambiance,
-//  voile (sable/chaleur/froid), ondulation de chaleur, vignette, grain. (aucun flou)
+//  voile (sable/chaleur/froid), ondulation de chaleur, vignette, grain.
+//  Flou de maquette (objectif à bascule) : net autour du point visé, flou devant et derrière.
 // ─────────────────────────────────────────────────────────────
 import * as THREE from '../three/three.module.js';
 import { U } from './shared.js';
@@ -45,6 +46,29 @@ const RaysShader = {
     }`,
 };
 
+/** Flou de maquette : la distance de chaque pixel est celle du plan du sol sous son rayon (pas de texture de profondeur),
+ *  le flou grandit avec l'écart au point visé : |1 − mise au point / distance|. */
+const TiltShader = {
+  uniforms: { tDiffuse: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() },
+    uFocus: { value: 40 }, uPlaneY: { value: 0.3 }, uAmt: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform mat4 uInvProj, uCamWorld; uniform vec3 uCamPos; uniform float uFocus, uPlaneY, uAmt; uniform vec2 uRes; varying vec2 vUv;
+    void main(){
+      vec4 v = uInvProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+      vec3 dir = normalize((uCamWorld * vec4(v.xyz / v.w, 0.0)).xyz);
+      float t = dir.y < -1e-4 ? (uPlaneY - uCamPos.y) / dir.y : 1e6;
+      float r = uAmt * smoothstep(0.06, 0.8, abs(1.0 - uFocus / t)) * uRes.y * 0.017; // rayon du flou, en pixels
+      vec4 base = texture2D(tDiffuse, vUv);
+      if (r < 0.6) { gl_FragColor = base; return; }
+      vec3 acc = base.rgb; vec2 px = r / uRes;
+      for (int i = 1; i < 24; i++) { // disque en spirale (angle d'or)
+        float a = float(i) * 2.39996, k = sqrt(float(i) / 23.0);
+        acc += texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * k * px).rgb;
+      }
+      gl_FragColor = vec4(acc / 24.0, base.a);
+    }`,
+};
+
 const _v = new THREE.Color(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
 const VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 
@@ -53,10 +77,10 @@ const FinishShader = {
     tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) },
     uSat: { value: 1.08 }, uContrast: { value: 1.04 }, uTint: { value: new THREE.Color(1, 1, 1) }, uTintAmt: { value: 0.08 },
     uVig: { value: 0.2 }, uGrain: { value: 0.025 }, uHeat: { value: 0 },
-    uVeil: { value: new THREE.Color(1, 1, 1) }, uVeilAmt: { value: 0 },
+    uVeil: { value: new THREE.Color(1, 1, 1) }, uVeilAmt: { value: 0 }, uSplit: { value: 0.85 },
   },
   vertexShader: VERT,
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime, uSat, uContrast, uTintAmt, uVig, uGrain, uHeat, uVeilAmt; uniform vec3 uTint, uVeil; uniform vec2 uRes; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime, uSat, uContrast, uTintAmt, uVig, uGrain, uHeat, uVeilAmt, uSplit; uniform vec3 uTint, uVeil; uniform vec2 uRes; varying vec2 vUv;
     void main(){
       vec2 d = vUv - 0.5; float r2 = dot(d, d);
       // Ondulation de l'air chaud (déformation, pas de flou), plus forte en bas de l'écran
@@ -66,6 +90,9 @@ const FinishShader = {
       uv.y += cos(vUv.x * 90.0 + uTime * 4.3) * 0.0006 * hk;
       vec3 col = texture2D(tDiffuse, uv).rgb;
       float l = dot(col, vec3(0.299, 0.587, 0.114));
+      // Ombres violettes, lumières chaudes
+      col = mix(col, col * vec3(0.84, 0.82, 1.2) + vec3(0.02, 0.008, 0.06), (1.0 - smoothstep(0.0, 0.45, l)) * uSplit);
+      col = mix(col, col * vec3(1.05, 1.02, 0.9), smoothstep(0.5, 1.0, l) * uSplit);
       col = mix(vec3(l), col, uSat);
       col = (col - 0.5) * uContrast + 0.5;
       col = mix(col, col * uTint * 1.12, uTintAmt);
@@ -101,6 +128,9 @@ export class PostFX {
       this.ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
       this.composer.addPass(this.ao);
     }
+    this.tilt = new ShaderPass(TiltShader);
+    this.tilt.enabled = !!this.q.dof && this.dofEnabled !== false;
+    this.composer.addPass(this.tilt);
     this.rays = new ShaderPass(RaysShader);
     this.rays.enabled = !!this.q.rays && this.raysEnabled !== false;
     this.composer.addPass(this.rays);
@@ -119,7 +149,7 @@ export class PostFX {
     this.composer.setPixelRatio(renderer.getPixelRatio());
     this.composer.setSize(css.x, css.y);
     const px = renderer.getDrawingBufferSize(new THREE.Vector2());
-    this.finish.uniforms.uRes.value.copy(px);
+    this.finish.uniforms.uRes.value.copy(px); this.tilt.uniforms.uRes.value.copy(px);
     this.dpr = renderer.getPixelRatio();
   }
 
@@ -157,6 +187,12 @@ export class PostFX {
         this.rays.uniforms.uStrength.value = (1 - amb.night) * (0.25 + golden * 0.7) * (0.5 + haze) * (1 - clouds * 0.7);
         this.rays.uniforms.uColor.value.copy(amb.sun);
       }
+    }
+    if (this.tilt.enabled) {
+      const tu = this.tilt.uniforms, cam = this.e.camera, rig = this.e.rig;
+      tu.uInvProj.value.copy(cam.projectionMatrixInverse); tu.uCamWorld.value.copy(cam.matrixWorld); tu.uCamPos.value.copy(cam.position);
+      tu.uFocus.value = cam.position.distanceTo(rig.target); tu.uPlaneY.value = rig.target.y;
+      tu.uAmt.value = this.dofAmount ?? 1;
     }
     this.composer.render(dt);
   }

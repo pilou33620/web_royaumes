@@ -120,6 +120,14 @@ body.mode #quete{visibility:hidden}
 .reglage.large{grid-column:1/-1}
 .rang{display:flex;gap:5px}
 .go{width:100%;margin-top:12px;font:600 19px Fredoka;padding:11px;border-radius:14px}
+.choix-carte{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}
+.choix{background:rgba(255,255,255,.07);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:12px;padding:8px 10px;font:700 13px Nunito;cursor:pointer;text-align:left}
+.choix.on{border-color:#f5b53d;background:rgba(245,181,61,.18)}
+.choix-carte .choix{display:flex;flex-direction:column;gap:4px}
+.choix-carte .ci{font-size:26px}
+.choix-villes{display:flex;flex-wrap:wrap;gap:6px}
+.etapes-nav{display:flex;justify-content:space-between;gap:8px;margin-top:10px}
+.etapes-nav .btn{flex:1}
 .sec{font:600 13px Fredoka;color:#ffd56b;margin:8px 0 2px;grid-column:1/-1;letter-spacing:.3px}
 #chargement{position:fixed;inset:0;z-index:50;background:radial-gradient(circle at 50% 40%,#1d5a91,#0a2240);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transition:opacity .4s}
 #chargement.cache{opacity:0;pointer-events:none}

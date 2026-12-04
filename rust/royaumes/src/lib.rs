@@ -10,6 +10,7 @@ pub mod choix;
 pub mod commandes;
 pub mod espions;
 pub mod forts;
+pub mod france;
 pub mod hasard;
 pub mod ia;
 pub mod marine;

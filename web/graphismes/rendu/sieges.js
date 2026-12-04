@@ -1,4 +1,4 @@
-// Les sièges (maquette validée : maquettes/guerre.html, source maquettes/source/guerre/guerre.js) : le siège en règle d'une ville
+// Les sièges (ouvrages dessinés par le moteur : refaits_guerre.js ; ce module les place et les anime) : le siège en règle d'une ville
 // ou d'un fort — parallèles et boyaux en zigzag qui avancent de mois en mois, gabions, deux batteries qui tirent, canons de la place
 // qui répondent, brèche qui s'ouvre dans la courtine qui fait face au camp (avec ses gravats), défenseurs sur les bastions,
 // drapeau blanc quand la place a faim, camp de tentes ; l'assaut et la capitulation joués pendant le mois ; le pillage des faubourgs
@@ -9,15 +9,20 @@
 // Le camp se dresse sur une case libre à une, deux ou trois cases de l'enceinte ; tranchées et pillards suivent des chemins tracés sur le
 // terrain libre (choisirCamp, cheminPillards) : jamais sur un bâtiment ni sur l'eau, entre les faubourgs quand il le faut.
 import { THREE, scene, posCase, caseA, voisins, hache, chaqueImage } from './scene.js';
-import { lot, put, fige, toon, boite, cyl, cone, sphere } from './toon.js';
+import { lot, fige, toon } from './toon.js';
 import { carte, dessus, solEn, presRiviere } from './plateau.js';
 import { maillageCache, maillageArmee, fantassin, canon, PALIERS } from './modeles.js';
 import { bouffee, climat } from './vie.js';
+import { feu as feuCommun, animFeu, eclat, versMonde } from './guerre_commun.js';
+import { etoffe, onduler } from './refaits_guerre.js';
 const _qv = new THREE.Quaternion(), _ev = new THREE.Euler();
-import { infoRemparts, STYLE_REMP, BRONZE, lisse, putR, ryDe, contourGroupe, decale, RE } from './remparts.js';
+import { infoRemparts, STYLE_REMP, lisse, contourGroupe, decale, RE } from './remparts.js';
 import { couleurDe, palierRoyaume } from './monde.js';
+import { tranchee, gabion, canonFer, batterieRefaite, gravats, campRefait } from './refaits_guerre.js';
 
+import { canonRempart } from './refaits_guerre.js';
 const SQ3 = Math.sqrt(3), ECH_GENS = 0.045;
+import { charge, hampe } from './refaits_guerre.js';
 const DIRS = [[1, 0], [0.5, 0.866], [-0.5, 0.866], [-1, 0], [-0.5, -0.866], [0.5, -0.866]]; // les six directions de voisin(i, d), en (x, z)
 export const capVers = (dx, dz) => Math.atan2(dx, dz); // pour un modèle qui regarde +z
 const groupe = new THREE.Group();
@@ -32,29 +37,20 @@ export function soldat(parent, couleur, palier, ech = ECH_GENS, objet = '') {
   const p = Math.max(0, Math.min(5, palier | 0));
   const g = maillageCache(`soldat|${couleur}|${p}|${objet}`, L => {
     fantassin(L, objet === 'pelle' ? { ...PALIERS[p], baionnette: false } : PALIERS[p], 0, 0, couleur);
-    if (objet === 'pelle') { const m = boite(0.09, 1.7, 0.09); m.rotateX(0.7); put(L, m, 0x5b3a1e, -0.45, 1.1, 0.75, 0, 0.04); put(L, boite(0.42, 0.5, 0.07), 0x9a9a9a, -0.45, 0.42, 1.38, 0, 0.04); }
-    if (objet === 'caisse') put(L, boite(1.5, 1.2, 1.5), 0xb07a3a, 0, 3.6, -0.3, 0.3, 0.14);
-    if (objet === 'sac') put(L, sphere(1, 1), 0xd9c08a, 0, 3.6, -0.35, 0, 0.14);
+    charge(L, objet);
   });
   partage(g); g.scale.setScalar(ech); g.rotation.order = 'YXZ'; parent.add(g); return g;
 }
-const M_FLAMME = new THREE.MeshBasicMaterial({ color: 0xff9a2a }), M_FLAMME2 = new THREE.MeshBasicMaterial({ color: 0xffd34d });
-const GEO_FLAMMES = [0.5, 0.34, 0.38].map(h => { const g = new THREE.ConeGeometry(0.12, h, 5).translate(0, h / 2, 0); g.userData.partage = true; return g; });
-/** Trois langues de feu (cachées au départ), animées par animFeu. */
-export function feu(parent, x, y, z, s = 1) {
-  const g = new THREE.Group(); g.position.set(x, y, z); g.scale.setScalar(s);
-  [[0, 0, M_FLAMME], [0.18, 0.1, M_FLAMME2], [-0.15, -0.12, M_FLAMME]].forEach(([dx, dz, m], i) => { const c = new THREE.Mesh(GEO_FLAMMES[i], m); c.position.set(dx, 0, dz); g.add(c); });
-  parent.add(g); g.visible = false; return g;
-}
-export const animFeu = (g, t) => g.children.forEach((c, i) => c.scale.set(1 + Math.sin(t * 13 + i) * 0.2, 1 + Math.sin(t * 17 + i * 2) * 0.3, 1 + Math.cos(t * 11 + i) * 0.2));
+/** Trois langues de feu (cachées au départ), animées par animFeu : celles de guerre_commun.js (lueur et braises du moteur). */
+export const feu = (parent, x, y, z, s = 1) => feuCommun(parent, x, y, z, s, false);
+export { animFeu, eclat };
 const pavillons = new Set(), MATS_PAV = new Map();
-const matPav = col => { let m = MATS_PAV.get(col); if (!m) { m = toon(new THREE.Color(col), { side: THREE.DoubleSide }); MATS_PAV.set(col, m); } return m; };
-/** Un drapeau qui flotte (propre : son matériau à lui, pour en changer la couleur) ; jeterDrapeau quand il disparaît. */
+const matPav = col => { let m = MATS_PAV.get(col); if (!m) { m = toon(new THREE.Color(col), { vertexColors: true }); MATS_PAV.set(col, m); } return m; };
+/** Un drapeau qui flotte : l'étoffe du moteur (propre : son matériau à lui, pour en changer la couleur) ; oter() le jette. */
 export function drapeau(parent, col, x, y, z, w = 0.12, h = 0.075, propre = false) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h, 6, 1).translate(w / 2, 0, 0), propre ? toon(new THREE.Color(col), { side: THREE.DoubleSide }) : matPav(col));
-  m.position.set(x, y, z); m.userData.w = w; m.userData.ph = Math.random() * 6; m.castShadow = true; parent.add(m); pavillons.add(m); return m;
+  const m = new THREE.Mesh(etoffe(w, h), propre ? toon(new THREE.Color(col), { vertexColors: true }) : matPav(col));
+  m.position.set(x, y, z); m.userData.ph = Math.random() * 6; m.castShadow = true; parent.add(m); pavillons.add(m); return m;
 }
-const _p = new THREE.Vector3();
 /** Marque les géométries d'un modèle en cache : oter() ne les libère pas. */
 export function partage(g) { g.traverse(o => { if (o.geometry) o.geometry.userData.partage = true; }); return g; }
 /** Retire un objet de la scène et libère ce qui n'appartient qu'à lui (géométries hors cache, drapeaux). */
@@ -67,15 +63,6 @@ export function oter(obj) {
     if ((o.isMesh || o.isPoints) && !o.geometry.userData.partage) o.geometry.dispose();
   });
 }
-// éclairs des canons : points additifs qui s'éteignent en 0,18 s
-const tache = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), d = g.createRadialGradient(32, 32, 0, 32, 32, 32); d.addColorStop(0, 'rgba(255,255,255,1)'); d.addColorStop(0.35, 'rgba(255,255,255,.6)'); d.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = d; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
-const NECL = 64, ECLATS = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ map: tache, size: 0.26, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-ECLATS.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(NECL * 3), 3));
-ECLATS.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(NECL * 3), 3));
-ECLATS.frustumCulled = false; scene.add(ECLATS);
-const eclats = [];
-export function eclat(p, fort = 1) { if (eclats.length < NECL - 2) { eclats.push({ x: p.x, y: p.y, z: p.z, vie: 0.18 }); if (fort > 1) eclats.push({ x: p.x, y: p.y + 0.01, z: p.z, vie: 0.12 }); } }
-const versMonde = (o, x, y, z) => { o.updateMatrixWorld(true); return _p.set(x, y, z).applyMatrix4(o.matrixWorld).clone(); };
 
 // ---------------------------------------------------------------- le terrain libre autour d'une place, et les chemins qui le suivent
 // Les ouvrages et les pillards ne passent ni sur l'eau (mer, lacs, rivières), ni sur une montagne, ni sur la dalle d'un bâtiment
@@ -330,42 +317,32 @@ function travauxSiege(S, g, ep, P, roy, k) {
       for (let s = 0; s < nb; s++) { // par tronçons, chacun posé sur le sol de sa case
         const f = (s + 0.5) / nb, mx = a.x + (b.x - a.x) * f, mz = a.z + (b.z - a.z) * f, y = solEn(mx, mz);
         if (!libreEn(k.o, mx, mz, 0)) continue; // le plan de secours (rien de libre autour) ne trace pas ce qui chevauche
-        put(Lt, boite(l / nb + 0.05 * E, 0.003 * E, 0.062 * E), 0xb59c68, mx + nx * 0.008 * E, y + 0.0015 * E, mz + nz * 0.008 * E, cap, 0); // terre rejetée
-        put(Lt, boite(l / nb + 0.026 * E, 0.004 * E, 0.026 * E), 0x4a3522, mx - nx * 0.004 * E, y + 0.0025 * E, mz - nz * 0.004 * E, cap, 0); // le fossé
+        tranchee(Lt, mx, y, mz, cap, l / nb, nx, nz, s, E);
       }
     }
     const t = fige(Lt, g); t.userData.m = m; return t;
   });
-  { const Lg = lot(); for (const [x, z] of gabions) { const y = solEn(x, z); put(Lg, cyl(0.014 * E, 0.014 * E, 0.034 * E, 8), 0x9a7a4a, x, y + 0.017 * E, z, 0, 0.003); put(Lg, cyl(0.015 * E, 0.015 * E, 0.006 * E, 8), 0x6a5030, x, y + 0.036 * E, z, 0, 0); } S.gabions = fige(Lg, g); }
+  { const Lg = lot(); for (const [x, z] of gabions) { const y = solEn(x, z); gabion(Lg, x, y, z, E); } S.gabions = fige(Lg, g); }
   const pal = Math.max(0, Math.min(5, P | 0));
   S.batteries = batteries.map((pb, s) => {
     const b = maillageCache(`batterie|${ep}|${pal}|${roy}`, Lb => {
       for (const x of [-1.25, 1.25]) {
-        if (ep === 'industrie') { // canon rayé de fer sur affût de fer
-          const f = cyl(0.17, 0.27, 3.1, 10); f.rotateX(Math.PI / 2 - 0.1); put(Lb, f, 0x3a3d42, x, 1.05, 0.55, 0, 0.06); put(Lb, boite(0.6, 0.45, 2.1), 0x5a5f66, x, 0.62, -0.25, 0, 0.05);
-          for (const dx of [-0.55, 0.55]) { const r = cyl(0.6, 0.6, 0.14, 12); r.rotateZ(Math.PI / 2); put(Lb, r, 0x2b2b30, x + dx, 0.6, 0, 0, 0.05); }
-        } else canon(Lb, PALIERS[pal], x, 0);
+        if (ep === 'industrie') canonFer(Lb, x); else canon(Lb, PALIERS[pal], x, 0); // (canon rayé de fer sur affût de fer à l'ère industrielle)
         fantassin(Lb, PALIERS[pal], x - 0.9, -1.4, roy);
       }
-      for (const x of [-0.2, 0.25]) put(Lb, cyl(0.38, 0.38, 0.8, 8), 0x6b4a2a, x, 0.4, -2.2, 0, 0.05);
+      batterieRefaite(Lb);
     });
     partage(b); b.scale.setScalar(0.05 * E); b.position.set(pb.x, solEn(pb.x, pb.z), pb.z); b.rotation.y = pb.ry; g.add(b);
     return { g: b, canonsL: [[-1.25, 1.12, 2.05], [1.25, 1.12, 2.05]], ph: s ? 0 : 1.3 };
   });
 }
 function gravatsSiege(S, g, pierre, x, y, z, ry, ech) {
-  const r = maillageCache(`gravats|${pierre}`, Lr => {
-    const b = sphere(1.5, 1); b.scale(1.3, 0.62, 1.9); put(Lr, b, pierre, -0.3, 0, 0, 0, 0.12);
-    for (const [gx, gz, s] of [[1.2, 1.1, 0.7], [-0.6, -1.6, 0.6], [1.6, -0.8, 0.55], [0.4, 1.9, 0.5], [-1.4, 0.9, 0.6]]) put(Lr, boite(s, s * 0.7, s * 0.8), pierre, gx, s * 0.3, gz, gx * 2, 0.06);
-  });
+  const r = maillageCache(`gravats|${pierre}`, Lr => gravats(Lr, pierre));
   partage(r); r.position.set(x, y, z); r.rotation.y = ry; g.add(r); S.gravats = r; S.echG = ech;
 }
 function campSiege(S, g, roy, P, camp) {
   const c = maillageCache(`camp|${roy}|${P}`, Lc => {
-    let i = 0;
-    for (const [lx, lz] of [[-5, -3], [-1.5, -4.5], [2.5, -4], [-5, 3.2], [-1.5, 4.6], [2.5, 4]]) { put(Lc, cone(1.5, 2, 4), i++ % 2 ? 0xe9e2d0 : new THREE.Color(roy).getHex(), lx, 1, lz, Math.PI / 4, 0.09); put(Lc, boite(0.5, 0.9, 0.1), 0x2a2420, lx + 1.05, 0.45, lz, Math.PI / 2, 0); }
-    put(Lc, boite(0.16, 5.4, 0.16), 0x4a3420, 0, 2.7, 0, 0, 0.06);
-    for (const a of [0, 1.2, 2.4]) put(Lc, boite(1.4, 0.18, 0.18), 0x6b4a2a, -1 + Math.cos(a) * 0.1, 0.12, 0, a, 0.06);
+    campRefait(Lc, roy);
     for (const [x, z] of [[1.5, -1.6], [1.5, 1.6]]) fantassin(Lc, PALIERS[P], x, z, roy);
   });
   partage(c);
@@ -387,7 +364,7 @@ export function majSieges(etat) {
     const k = camps.get(s.case); if (!k) continue;
     vus.add(s.case);
     const ville = !s.fort && etat.villes.find(v => v.id === s.ville), info = ville ? infoRemparts(ville.id) : null, ib = info?.infoBreche;
-    const roy = couleurDe(s.assiegeant), P = palierRoyaume(s.assiegeant), p0 = posCase(s.case), y0 = dessus(s.case);
+    const roy = couleurDe(s.assiegeant), P = palierRoyaume(s.assiegeant), y0 = dessus(s.case);
     // le pied du mur : le milieu de la courtine percée, ou le bord de la place du côté du camp
     const O = ib ? ib.O : k.O, n = ib ? ib.n : k.u;
     const cle = [ep, roy, P, O.map(v => v.toFixed(3)).join(','), info ? info.g.uuid : 'f', s.fort ? 1 : 0, k.id].join('|');
@@ -409,13 +386,13 @@ export function majSieges(etat) {
       const defen = couleurDe(s.proprio ?? (ville ? ville.proprio : -1)), Pd = palierRoyaume(s.proprio);
       S.defenseurs = postes.slice(0, 5).map(p => { const d = soldat(g, defen, Pd, ECH_GENS * 0.9); d.position.set(p.x, p.y, p.z); d.rotation.y = capVers(p.nx, p.nz); return d; });
       S.canons = postes.slice(0, 3).map(p => new THREE.Vector3(p.x + p.nx * 0.07, p.y + 0.03, p.z + p.nz * 0.07));
-      if (ep === 'ancien' && info) { const Lc = lot(); for (const p of postes.slice(0, 3)) { const b = cyl(0.009, 0.013, 0.075, 6); b.rotateZ(-Math.PI / 2); putR(Lc, b, BRONZE, p.x + p.nx * 0.035 - p.nz * 0.03, p.y + 0.024, p.z + p.nz * 0.035 + p.nx * 0.03, ryDe(p.nx, p.nz), 0.003); putR(Lc, boite(0.04, 0.016, 0.03), 0x8a3a2a, p.x - p.nz * 0.03, p.y + 0.01, p.z + p.nx * 0.03, ryDe(p.nx, p.nz), 0.003); } fige(Lc, g); } // on pose une pièce en 1700 (les autres époques en ont déjà)
+      if (ep === 'ancien' && info) { const Lc = lot(); for (const p of postes.slice(0, 3)) { canonRempart(Lc, p.x + p.nx * 0.01 - p.nz * 0.03, p.y, p.z + p.nz * 0.01 + p.nx * 0.03, p.nx, p.nz); } fige(Lc, g); } // on pose une pièce en 1700 (les autres époques en ont déjà)
       // l'assaut : huit soldats et un porte-drapeau, par le terrain libre jusqu'au pied de la brèche ; le drapeau blanc de la place
       S.chA = cheminAssaut(k.o, S.d0, S.pt(0.72, 0));
       S.assaut = Array.from({ length: 8 }, () => { const a = soldat(g, roy, P, ECH_GENS * 1.15); a.visible = false; return a; });
-      S.drapBreche = new THREE.Group(); { const L2 = lot(); put(L2, boite(0.14, 4.6, 0.14), 0x4a3420, 0, 2.3, 0, 0, 0.05); fige(L2, S.drapBreche); drapeau(S.drapBreche, roy, 0, 3.9, 0, 1.6, 1.05); }
+      S.drapBreche = new THREE.Group(); { const L2 = lot(); hampe(L2, 4.6, 0.07); fige(L2, S.drapBreche); drapeau(S.drapBreche, roy, 0, 3.9, 0, 1.6, 1.05); }
       S.drapBreche.scale.setScalar(ECH_GENS * 1.15); S.drapBreche.visible = false; g.add(S.drapBreche);
-      S.blanc = new THREE.Group(); { const L2 = lot(); put(L2, boite(0.012, 0.3, 0.012), 0x4a3420, 0, 0.15, 0, 0, 0.004); fige(L2, S.blanc); drapeau(S.blanc, '#f6f4ee', 0.006, 0.26, 0, 0.13, 0.085); }
+      S.blanc = new THREE.Group(); { const L2 = lot(); hampe(L2, 0.3, 0.006); fige(L2, S.blanc); drapeau(S.blanc, '#f6f4ee', 0.006, 0.26, 0, 0.13, 0.085); }
       { const q = S.pt(0.45, 0.12); S.blanc.position.set(q.x, S.H, q.z); } S.blanc.visible = false; g.add(S.blanc);
       // les pillards : quatre de nos soldats, un sac ou une caisse de butin au retour
       S.pillards = [0, 1, 2, 3].map(i => { const v = soldat(g, roy, P, ECH_GENS * 1.15), b = soldat(g, roy, P, ECH_GENS * 1.15, i % 2 ? 'caisse' : 'sac'); v.visible = b.visible = false; return [v, b]; });
@@ -510,16 +487,11 @@ chaqueImage((dt, t) => {
     });
     if (S.pillards[0][0].visible && Math.random() < dt * 1.6) { const d = S.defenseurs[Math.random() * S.defenseurs.length | 0]; if (d?.visible) { const p = versMonde(d, 0.42, 2.8, 0.5); eclat(p); bouffee(p.x, p.y, p.z, 'poudre', 0.5); } }
   }
-  // éclairs
-  const pa = ECLATS.geometry.attributes.position, ca = ECLATS.geometry.attributes.color; let n = 0;
-  for (let i = eclats.length - 1; i >= 0; i--) { const e = eclats[i]; e.vie -= dt; if (e.vie <= 0) eclats.splice(i, 1); }
-  for (const e of eclats) { const f = Math.min(1, e.vie / 0.1); pa.setXYZ(n, e.x, e.y, e.z); ca.setXYZ(n++, f, 0.82 * f, 0.38 * f); }
-  ECLATS.geometry.setDrawRange(0, n); pa.needsUpdate = ca.needsUpdate = true;
   // les drapeaux des sièges et des forts
   // (ils flottent dans le sens du vent : climat.dir est un cap du plateau, on retranche celui de leur parent)
   const fv = 0.4 + Math.min(1.2, climat.vent ?? 0.3);
   for (const f of pavillons) {
     if (f.parent) { f.parent.getWorldQuaternion(_qv); f.rotation.y = -(climat.dir || 0) - _ev.setFromQuaternion(_qv, 'YXZ').y; }
-    const p = f.geometry.attributes.position, wd = f.userData.w; for (let i = 0; i < p.count; i++) { const u = p.getX(i) / wd; p.setZ(i, Math.sin(t * (4 + fv * 3) - u * 5 + f.userData.ph) * u * 0.13 * fv * wd); } p.needsUpdate = true;
+    onduler(f.geometry, t * (4 + fv * 3) + f.userData.ph, 0.13 * fv);
   }
 });

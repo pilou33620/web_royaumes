@@ -1,17 +1,26 @@
 /* Styles des éléments HTML du rendu : canevas #carte, étiquettes posées sur la carte (#etiquettes : bannières .ban et .barres des villes,
-   pastilles .arm des armées, effets .fx), éclair d'orage #eclair. Repris tels quels de la feuille du jeu web_royaumes. */
+   pastilles .arm des armées, effets .fx), éclair d'orage #eclair. Les étiquettes sont à la manière des bulles du moteur (.tag de
+   css/style.css) : pastille sombre aux coins ronds, Rubik gras, ombre douce, petite pointe ; la couleur du camp tient dans un jeton rond. */
 #carte{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
-#etiquettes{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+#etiquettes{position:fixed;inset:0;pointer-events:none;overflow:hidden;font-family:Rubik,system-ui,-apple-system,"Segoe UI",sans-serif;--fond:rgba(18,16,24,.9);--bolt:#ffd23f;--acc:#ff8a3d}
 #eclair{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .08s}
-.lbl{position:absolute;left:0;top:0;will-change:transform;filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
-.ban{white-space:nowrap;font:600 13px Fredoka,sans-serif;color:#fff;background:var(--c);padding:3px 15px 4px 11px;clip-path:polygon(0 0,100% 0,calc(100% - 7px) 50%,100% 100%,0 100%,7px 50%);text-shadow:0 1px 1px rgba(0,0,0,.35)}
-.ban b{font-weight:700;margin-right:6px;opacity:.92}
-.barres{display:flex;gap:2px;justify-content:center;margin-top:2px}
-.barres i{display:block;width:9px;height:3px;border-radius:2px;background:rgba(255,255,255,.35)}
-.barres i.on{background:#ffd34d}
-.arm{white-space:nowrap;font:800 11px Nunito;color:#fff;background:var(--c);border-radius:6px;padding:1px 6px;border:1.5px solid rgba(255,255,255,.8)}
-.arm.horizon{font-size:13px;padding:2px 8px;box-shadow:0 1px 4px rgba(0,0,0,.45)}  /* flotte qui gagne l'horizon ou en revient (marine.js) */
-.arm.sel{outline:2px solid #ffd34d;outline-offset:1px}
-.arm.marche::after{content:" 🚩";font-size:9px}
-.fx{font-size:24px;animation:fx 1.8s ease-out forwards}
-@keyframes fx{0%{transform:scale(.3);opacity:0}20%{transform:scale(1.35);opacity:1}100%{transform:scale(1) translateY(-30px);opacity:0}}
+.lbl{position:absolute;left:0;top:0;will-change:transform}
+.ban,.arm{position:relative;display:flex;align-items:center;gap:4px;white-space:nowrap;color:#fff;background:var(--fond);font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.25);animation:paru .22s ease-out}
+.ban{font-size:12px;padding:3px 9px 3px 3px;border-radius:11px}
+.ban b{display:grid;place-items:center;min-width:18px;height:18px;margin-right:2px;border-radius:9px;background:var(--c);font-size:11px;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.35)}
+.ban svg,.arm svg{width:12px;height:12px;fill:var(--bolt)}
+.barres{display:flex;gap:3px;justify-content:center;margin-top:3px}
+.barres i{display:block;width:5px;height:5px;border-radius:50%;background:rgba(18,16,24,.5)}
+.barres i.on{background:var(--bolt)}
+.arm{font-size:11px;padding:2px 7px 2px 5px;border-radius:9px}
+.arm::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--c);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.45)}
+.arm::after{content:"";position:absolute;left:50%;bottom:-4px;margin-left:-4px;border:4px solid transparent;border-bottom:0;border-top-color:var(--fond)}
+.arm svg{fill:#fff;opacity:.85}
+.arm.horizon{font-size:13px;padding:3px 9px 3px 6px}  /* flotte qui gagne l'horizon ou en revient (marine.js) */
+.arm.sel{box-shadow:0 0 0 2px var(--bolt),0 2px 8px rgba(0,0,0,.25)}
+.arm.marche::before{border-radius:2px;background:var(--acc);animation:marche .7s ease-in-out infinite alternate}  /* en marche : le jeton devient un losange qui bat */
+.fx{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--fond);font-size:19px;box-shadow:0 2px 8px rgba(0,0,0,.25);animation:fx 1.8s ease-out forwards}
+@keyframes paru{from{opacity:0;transform:translateY(4px) scale(.9)}}
+@keyframes marche{from{transform:rotate(45deg) scale(.8)}to{transform:rotate(45deg) scale(1.15)}}
+@keyframes fx{0%{transform:scale(.3);opacity:0}15%{transform:scale(1.15);opacity:1}25%{transform:scale(1)}75%{opacity:1}100%{transform:translateY(-26px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.ban,.arm,.arm.marche::before{animation:none}}

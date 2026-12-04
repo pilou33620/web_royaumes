@@ -148,7 +148,7 @@ async function clic(el) {
     case 'cat': ongletConstruire = d.v; rafraichir(); break;
     case 'bat': A.modeConstruire(d.v); break;
     case 'ici': await envoyer({ action: 'construire', cle: d.v, case: +d.c }, () => fermerFeuille()); break;
-    case 'demolir': if (await modale('Démolir ?', '<p>La moitié des matériaux sera récupérée.</p>', [{ l: 'Démolir', c: 'rouge', v: true }, { l: 'Annuler', c: 'b2', v: false }])) await envoyer({ action: 'demolir', case: +d.c }, () => fermerFeuille()); break;
+    case 'demolir': if (await modale('Démolir ?', '<p>La moitié des matériaux sera récupérée.</p>', [{ l: 'Démolir', c: 'rouge', v: true }, { l: 'Annuler', c: 'b2', v: false }])) await envoyer({ action: 'demolir', case: +d.c, ...(d.b ? { batiment: +d.b } : {}) }, () => fermerFeuille()); break;
     case 'pause': await envoyer({ action: 'pause', batiment: +d.v }); break;
     case 'recruter': await envoyer({ action: 'recruter', batiment: +d.b, unite: d.v, nombre: +(d.n || 1) }); break;
     case 'ameliorer': await envoyer({ action: 'ameliorer', ville: +d.v }); break;
@@ -212,7 +212,8 @@ function dispo(b) {
 }
 function metaBat(b) {
   return [b.ouvriers ? `👷${b.ouvriers}` : '', b.logement ? `👥+${b.logement}` : '', Object.entries(b.prod || {}).map(([r, v]) => `${res(r).icone}${v}/mois`).join(' '),
-    Object.keys(b.conso || {}).length ? '← ' + Object.keys(b.conso).map(r => res(r).icone).join('') : '', b.duree ? `⏳${b.duree} mois` : ''].filter(Boolean).join(' · ');
+    Object.keys(b.conso || {}).length ? '← ' + Object.keys(b.conso).map(r => res(r).icone).join('') : '', b.duree ? `⏳${b.duree} mois` : '',
+    b.quartier ? `${bat('q_' + b.quartier).icone} ${e(bat('q_' + b.quartier).nom)}` : ''].filter(Boolean).join(' · ');
 }
 function vueConstruire() {
   let h = `<div class="onglets">${R().categories.map(c => `<button class="onglet ${c.cle === ongletConstruire ? 'on' : ''}" data-a="cat" data-v="${c.cle}">${c.icone} ${c.nom}</button>`).join('')}</div><div class="grille-cartes">`;
@@ -221,7 +222,7 @@ function vueConstruire() {
     const v = dispo(b);
     h += `<div class="fiche ${v ? 'verrou' : ''}" data-a="bat" data-v="${b.cle}">${v ? `<div class="verrou-t">${v}</div>` : ''}<div class="fi">${b.icone}</div><div class="fn">${e(b.nom)}</div><div class="fd">${e(b.desc)}</div><div class="couts">${couts(b.cout)}</div><div class="meta">${metaBat(b)}</div></div>`;
   }
-  return h + `</div><p class="mini" style="margin-top:10px">Capitale : <b>${nomNiveau(J.etat.joueur.niveau_capitale)}</b> · ${J.etat.epoque.nom}. Les travaux avancent d'un mois à chaque tour.</p>`;
+  return h + `</div><p class="mini" style="margin-top:10px">Les villes se bâtissent en quartiers : un bâtiment se pose dans un quartier de son genre qui a de la place (${R().places_quartier} au plus), ou en fonde un sur une case libre ; ceux du centre-ville vont sur l'hôtel de ville. Capitale : <b>${nomNiveau(J.etat.joueur.niveau_capitale)}</b> · ${J.etat.epoque.nom}. Les travaux avancent d'un mois à chaque tour.</p>`;
 }
 
 // --- fiche d'une case
@@ -244,7 +245,7 @@ export function surCase(i) {
 export function titreCase(i) {
   const E = J.etat, b = E.batiments.find(x => x.case === i), f = E.forts.find(x => x.case === i);
   if (!connue(i)) return '❔ Terre inconnue';
-  if (b) { const v = b.cle === 'hotel' && E.villes.find(x => x.case === i); return v ? `🏰 ${e(v.nom)}` : `${bat(b.cle).icone} ${e(bat(b.cle).nom)}`; }
+  if (b) { const v = b.cle === 'q_centre' && E.villes.find(x => x.case === i); return v ? `🏰 ${e(v.nom)}` : `${bat(b.cle).icone} ${e(bat(b.cle).nom)}`; }
   if (f) return `${f.icone || '🏗️'} ${e(majuscule(f.lieu || f.nom))}`;
   return NOM_T[J.carte.terrain[i]];
 }
@@ -277,11 +278,22 @@ export function vueCase(i) {
     if (pr === 0 && C.terrain[i] >= 3 && C.terrain[i] !== 6 && !o.fort) h += `<div class="mini">Choisissez un bâtiment dans 🏗️ Construire pour voir où le poser.</div>`;
     return h;
   }
-  const d = bat(b.cle), mien = b.proprio === 0;
-  if (b.cle === 'hotel') return h + vueVille(E.villes.find(v => v.case === i));
+  if (!b.quartier) return h + vueBatiment(b, i);
+  // un quartier : la ville (centre-ville), puis chacune de ses améliorations
+  const q = bat(b.cle), dans = (E.ameliorations || []).filter(x => x.case === i);
+  if (b.cle === 'q_centre') h += vueVille(E.villes.find(v => v.case === i));
+  else h += `<div class="boite"><div class="mini">${e(q.desc)}</div>${b.reste > 0 ? ligne('Travaux', `🏗️ encore ${b.reste} mois`) : ''}</div>`;
+  h += `<div class="boite"><h4>${q.icone} ${e(q.nom)} · ${dans.length}/${b.places}</h4>${dans.length ? '' : `<div class="mini">Aucun bâtiment : choisissez-en un dans 🏗️ Construire.</div>${b.proprio === 0 && b.cle !== 'q_centre' ? `<div class="btns"><button class="btn rouge" data-a="demolir" data-c="${i}">🗑 Démolir le quartier</button></div>` : ''}`}</div>`;
+  for (const a of dans) h += `<h4 style="margin:10px 0 4px">${bat(a.cle).icone} ${e(bat(a.cle).nom)}</h4>` + vueBatiment(a, i);
+  return h;
+}
+/** La fiche d'un bâtiment (exploitation sur sa case, ou amélioration d'un quartier). */
+function vueBatiment(b, i) {
+  const E = J.etat, j = E.joueur, d = bat(b.cle), mien = b.proprio === 0, dans = (E.ameliorations || []).includes(b) ? ` data-b="${b.id}"` : '';
+  let h = '';
   if (b.reste > 0) {
     const f = 1 - b.reste / Math.max(1, d.duree);
-    return h + `<div class="boite"><h4>🏗️ En construction</h4><div class="jauge"><i style="width:${Math.round(f * 100)}%"></i></div><div class="mini" style="margin-top:4px">${b.reste} mois restant(s)</div></div>` + (mien ? `<div class="btns"><button class="btn rouge" data-a="demolir" data-c="${i}">Annuler (50 % remboursés)</button></div>` : '');
+    return h + `<div class="boite"><h4>🏗️ En construction</h4><div class="jauge"><i style="width:${Math.round(f * 100)}%"></i></div><div class="mini" style="margin-top:4px">${b.reste} mois restant(s)</div></div>` + (mien ? `<div class="btns"><button class="btn rouge" data-a="demolir" data-c="${i}"${dans}>Annuler (50 % remboursés)</button></div>` : '');
   }
   h += `<div class="boite"><div class="mini" style="margin-bottom:5px">${e(d.desc)}</div>`;
   // arrêté : pillé ou saboté (b.arret), ou faubourg d'une ville assiégée (hors de l'enceinte)
@@ -312,7 +324,7 @@ export function vueCase(i) {
     if (verrou.length) h += `<div class="mini">🔒 Plus tard : ${verrou.map(u => u.icone + ' ' + e(u.nom)).join(', ')}</div>`;
     h += `<div class="mini">File : ${b.file.map(u => unite(u).icone).join(' ') || 'vide'}${b.cle === 'port' ? ' · les navires sortent au mouillage, à côté du port' : ''}</div></div>`;
   }
-  return h + `<div class="btns">${d.ouvriers ? `<button class="btn b2" data-a="pause" data-v="${b.id}">${b.pause ? '▶ Reprendre' : '⏸ Pause'}</button>` : ''}<button class="btn rouge" data-a="demolir" data-c="${i}">🗑 Démolir</button></div>`;
+  return h + `<div class="btns">${d.ouvriers ? `<button class="btn b2" data-a="pause" data-v="${b.id}">${b.pause ? '▶ Reprendre' : '⏸ Pause'}</button>` : ''}<button class="btn rouge" data-a="demolir" data-c="${i}"${dans}>🗑 Démolir</button></div>`;
 }
 function vueVille(v) {
   const E = J.etat;
@@ -406,7 +418,7 @@ function accostable(a, f) {
   const E = J.etat, pres = c => c === f.case || voisins(c).includes(f.case);
   if (J.carte.terrain[a.case] >= 3 && pres(a.case)) return true;
   const v = E.villes.find(x => x.case === a.case);
-  return !!v && E.batiments.some(b => b.cle === 'port' && b.proprio === 0 && !b.reste && b.ville === v.id && pres(b.case));
+  return !!v && (E.ameliorations || []).some(b => b.cle === 'port' && b.proprio === 0 && !b.reste && b.ville === v.id && pres(b.case));
 }
 export function vueArmee(id) {
   const E = J.etat, a = E.armees.find(x => x.id === id);
@@ -457,7 +469,7 @@ function ordresEspion(x) {
 export function vueEspion(id) {
   const E = J.etat, x = E.espions.find(k => k.id === id && k.proprio === 0);
   if (!x) return null;
-  const academie = E.batiments.some(b => b.proprio === 0 && b.cle === 'academie' && !b.reste), M = R().espionnage;
+  const academie = (E.ameliorations || []).some(b => b.proprio === 0 && b.cle === 'academie' && !b.reste), M = R().espionnage;
   let h = `<div class="boite">${ligne('Position', lieuDe(x.case))}${ligne('Ordres', ordresEspion(x))}</div>`;
   if (!x.mission && !x.chemin.length) {
     h += `<div class="boite"><h4>🎯 Missions</h4>${x.missions.map(m => `<div class="ligne"><span>${m.icone} <b>${e(m.nom)}</b> · ${e(m.nom_ville)}<br><span class="mini">~${m.chance} % de réussite · ⏳ ${m.duree} mois</span></span><button class="btn" data-a="mission" data-v="${x.id}" data-g="${m.genre}" data-c="${m.ville}">Lancer</button></div>`).join('') || '<div class="mini">Menez l\'espion dans une ville étrangère, ou juste à côté, pour lui confier une mission.</div>'}
@@ -596,7 +608,7 @@ function vueRoyaume() {
   } else if (ongletRoyaume === 'victoire') {
     const ais = E.royaumes.filter(r => !r.joueur), vivants = ais.filter(r => r.vivant);
     h += `<div class="boite"><h4>⚔️ Conquête</h4><div class="mini">Anéantir tous les rivaux : ${ais.length - vivants.length}/${ais.length}</div></div>
-    <div class="boite"><h4>👑 Prospérité</h4><div class="mini">Capitale au rang Cité (${j.niveau_capitale}/5) · Palais royal ${E.batiments.some(b => b.proprio === 0 && b.cle === 'palais' && !b.reste) ? '✅' : '❌'} · ${400 * HOMMES} habitants (${j.pop})</div></div>
+    <div class="boite"><h4>👑 Prospérité</h4><div class="mini">Capitale au rang Cité (${j.niveau_capitale}/5) · Palais royal ${(E.ameliorations || []).some(b => b.proprio === 0 && b.cle === 'palais' && !b.reste) ? '✅' : '❌'} · ${400 * HOMMES} habitants (${j.pop})</div></div>
     <div class="boite"><h4>🤝 Diplomatie</h4><div class="mini">Alliance avec tous les survivants : ${vivants.filter(r => r.statut === 'alliance').length}/${vivants.length}</div></div>
     <div class="boite"><h4>⏳ 1850</h4><div class="mini">En décembre 1850, le royaume le plus puissant l'emporte.</div></div>`;
   } else h += `<div class="boite mini">${E.journal.map(l => `<div class="evt">${e(l)}</div>`).join('') || 'Rien à signaler.'}</div>`;

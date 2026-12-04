@@ -126,3 +126,12 @@ export function rectGrid(l, h, seed = 'carte') {
   g.extent = Math.max(SQRT3 * l, 1.5 * h) / 2 + 1.5;
   return g;
 }
+
+/** Deux cases de route voisines sont-elles reliées par une chaussée ? Oui si leur dénivelé le permet, sauf quand une troisième case de
+ *  route, d'indice plus petit, les touche toutes les deux : on passe alors par elle (sans cela, trois cases voisines dessinent un petit
+ *  triangle de bitume). La règle est symétrique et garde le réseau d'un seul tenant. */
+export function routeLiee(a, b) {
+  if (!b || !b.road || Math.abs(b.h - a.h) > 0.3) return false;
+  const lim = Math.min(a.i, b.i);
+  return !a.n.some(m => m && m.road && m.i < lim && m.n.includes(b) && Math.abs(m.h - a.h) <= 0.3 && Math.abs(m.h - b.h) <= 0.3);
+}

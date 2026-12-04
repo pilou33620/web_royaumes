@@ -10,7 +10,7 @@ use crate::carte::{Carte, Options, Terrain, BOIS_ARBRE};
 use crate::hasard::Hasard;
 use crate::ia::diplomatie::{self, Diplomatie};
 use crate::meteo::{self, Meteo};
-use crate::regles::{regles, Panier};
+use crate::regles::{quartier_de, regles, Panier};
 
 /// 2 : les remparts et citadelles sont devenus des niveaux de fortification des villes
 /// 3 : forts bâtis par les armées, retranchements (champs nouveaux, lus par défaut)
@@ -18,7 +18,9 @@ use crate::regles::{regles, Panier};
 /// 5 : (deux branches parallèles) les rivaux vivent la même économie que le joueur (stocks, population, ouvriers) :
 ///     `migrer_economie_rivaux` ; ou diplomatie entre tous les royaumes (`Partie::diplomatie`)
 /// 6 : les deux à la fois ; une sauvegarde 5 reçoit ce qui lui manque
-pub const VERSION_SAUVEGARDE: u32 = 6;
+pub const VERSION_SAUVEGARDE: u32 = 7;
+/// Distance au plus entre un nouveau quartier et l'hôtel de ville d'une ville du même royaume.
+pub const QUARTIER_MAX: i32 = 3;
 /// La partie commence en avril 1700 (le printemps : on sème avant l'hiver).
 pub const TOUR_DEPART: u32 = 3;
 /// Les brigands : un « royaume » à part, ennemi de tous.
@@ -468,6 +470,21 @@ impl Partie {
                 None => break,
             }
         }
+        // la France en archipel : le joueur dans la ville choisie, les rivaux dans les villes les plus éloignées des royaumes déjà
+        // placés ; les autres îles restent libres, à coloniser
+        let mut noms_france: Vec<&str> = Vec::new();
+        if forme == "france" {
+            let centres = crate::france::centres(&carte, &o.taille);
+            let villes = &crate::france::VILLES;
+            let mut prises = vec![villes.iter().position(|v| v.nom == o.ville).unwrap_or(0)];
+            while prises.len() < n.min(villes.len()) {
+                let ecart = |i: usize| prises.iter().map(|&p| carte.dist(centres[p], centres[i])).min().unwrap_or(0) as f64;
+                let suivante = (0..villes.len()).filter(|i| !prises.contains(i)).map(|i| (i, ecart(i) + h.f() * 3.0)).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0;
+                prises.push(suivante);
+            }
+            departs = prises.iter().map(|&i| centres[i]).collect();
+            noms_france = prises.iter().map(|&i| villes[i].nom).collect();
+        }
         // chaque départ a du bois et de la pierre à portée
         for &s in &departs {
             // un royaume ne naît ni au désert ni dans la toundra : ses terres proches redeviennent tempérées
@@ -590,19 +607,20 @@ impl Partie {
         };
         p.meteo = Meteo::tirer(&Meteo { temperature: 9.0, ..Meteo::default() }, TOUR_DEPART, &mut p.hasard);
         for (k, &s) in departs.iter().enumerate() {
-            let nom = if k == 0 { p.options.capitale.clone() } else { ROYAUMES[ordre[k]].villes[0].to_string() };
+            let nom = match noms_france.get(k) {
+                Some(n) => n.to_string(),
+                None if k == 0 => p.options.capitale.clone(),
+                None => ROYAUMES[ordre[k]].villes[0].to_string(),
+            };
             p.fonder_ville(k as i32, s, nom, 1, true);
         }
         p.recalculer_territoire();
-        // bâtiments de départ : deux chaumières contre la mairie
+        // bâtiments de départ : deux chaumières dans un quartier résidentiel contre la mairie
         for k in 0..p.royaumes.len() {
             let cap = p.villes[k].case;
-            let mut poses = 0;
-            for v in p.carte.voisins(cap) {
-                if poses < 2 && p.peut_construire("cabane", v, k as i32).is_ok() {
-                    p.poser("cabane", v, k as i32, true);
-                    poses += 1;
-                }
+            if let Some(v) = p.carte.voisins(cap).into_iter().find(|&v| p.peut_construire("cabane", v, k as i32).is_ok()) {
+                p.poser("cabane", v, k as i32, true);
+                p.poser("cabane", v, k as i32, true);
             }
         }
         for k in 0..p.royaumes.len() {
@@ -653,7 +671,35 @@ impl Partie {
         }
         // avant la version 5 (ou une version 5 de la branche économie) : des souverains tirés des anciens caractères
         diplomatie::initialiser(self, false);
+        if self.version < 7 {
+            self.migrer_quartiers();
+        }
         self.version = VERSION_SAUVEGARDE;
+    }
+
+    /// Avant la version 7, chaque bâtiment de ville avait sa case. Il devient une amélioration : celles du centre-ville vont
+    /// sur la case de l'hôtel de ville de leur ville, les autres gardent leur case, où se fonde leur quartier.
+    pub fn migrer_quartiers(&mut self) {
+        let seuls: Vec<(u32, usize, String, i32, Option<u32>)> = self.batiments.iter()
+            .filter(|b| self.carte.cases[b.case].bat == Some(b.id))
+            .filter_map(|b| regles().bat(&b.cle)?.quartier.clone().map(|q| (b.id, b.case, q, b.proprio, b.ville)))
+            .collect();
+        for (bid, case, q, proprio, ville) in seuls {
+            let hotel = ville.and_then(|v| self.villes.iter().find(|x| x.id == v && x.proprio == proprio)).map(|v| v.case);
+            if q == "centre" {
+                let Some(h) = hotel else { continue };
+                self.carte.cases[case].bat = None;
+                if let Some(b) = self.batiments.iter_mut().find(|b| b.id == bid) {
+                    b.case = h;
+                }
+                continue;
+            }
+            let id = self.id();
+            let face = self.bat(bid).map_or(0.0, |b| b.face);
+            self.batiments.push(Batiment { id, cle: format!("q_{q}"), proprio, case, ville, face, ..Default::default() });
+            self.carte.cases[case].bat = Some(id);
+        }
+        self.recalculer_routes();
     }
 
     /// Avant la version 5, l'économie des rivaux était résumée en un trésor. Chacun reçoit des réserves,
@@ -913,9 +959,39 @@ impl Partie {
     }
 
     // ------------------------------------------------------------------ construction
+    /// Le quartier bâti sur la case (l'hôtel de ville, centre-ville, ou un « q_… »), s'il y en a un.
+    pub fn quartier_sur(&self, case: usize) -> Option<&Batiment> {
+        self.carte.cases.get(case)?.bat.and_then(|b| self.bat(b)).filter(|b| quartier_de(&b.cle).is_some())
+    }
+
+    /// Les améliorations posées dans le quartier de la case (sans le quartier lui-même).
+    pub fn ameliorations(&self, case: usize) -> impl Iterator<Item = &Batiment> {
+        let q = self.carte.cases[case].bat;
+        self.batiments.iter().filter(move |b| b.case == case && Some(b.id) != q)
+    }
+
     pub fn peut_construire(&self, cle: &str, case: usize, id: i32) -> Result<(), String> {
         let d = regles().bat(cle).ok_or("Bâtiment inconnu")?;
         let k = self.carte.cases.get(case).ok_or("Hors de la carte")?;
+        // une amélioration se bâtit dans un quartier du bon genre, qui a encore de la place, ou fonde ce quartier sur une case libre
+        if let Some(q) = d.quartier.as_deref() {
+            if let Some(qb) = self.quartier_sur(case) {
+                if qb.proprio != id {
+                    return Err("Ce quartier ne vous appartient pas".into());
+                }
+                if quartier_de(&qb.cle) != Some(q) {
+                    let nom = |q: &str| regles().bat(&format!("q_{q}")).map(|x| x.nom.clone()).unwrap_or_default();
+                    return Err(format!("Il faut un quartier « {} » (ici : {})", nom(q), nom(quartier_de(&qb.cle).unwrap_or(""))));
+                }
+                if self.ameliorations(case).count() >= regles().places_quartier {
+                    return Err("Ce quartier est complet".into());
+                }
+                return Ok(());
+            }
+            if q == "centre" {
+                return Err("Cela se bâtit au centre-ville, sur la case de l'hôtel de ville".into());
+            }
+        }
         if !k.terre() {
             return Err("Impossible sur l'eau".into());
         }
@@ -945,6 +1021,10 @@ impl Partie {
         if k.proprio != id {
             return Err("Hors de votre territoire".into());
         }
+        // un nouveau quartier : à QUARTIER_MAX cases au plus d'un hôtel de ville (la ville reste d'un seul tenant)
+        if d.quartier.is_some() && !self.villes.iter().any(|v| v.proprio == id && self.carte.dist(v.case, case) <= QUARTIER_MAX) {
+            return Err(format!("Un quartier se bâtit à {QUARTIER_MAX} cases au plus d'un hôtel de ville"));
+        }
         let c = |f: &dyn Fn(&crate::carte::Case) -> bool| vois.iter().any(|&j| f(&self.carte.cases[j]));
         match d.besoin.as_deref() {
             Some("foret") if !(k.foret || c(&|x| x.foret)) => Err("Il faut une forêt voisine".into()),
@@ -965,9 +1045,24 @@ impl Partie {
     /// Pose un bâtiment (déjà payé) ; rend son identifiant.
     pub fn poser(&mut self, cle: &str, case: usize, proprio: i32, immediat: bool) -> u32 {
         let d = regles().bat(cle).expect("bâtiment inconnu");
+        let reste = if immediat { 0 } else { d.duree.max(1) };
+        // une amélioration : dans le quartier de la case, fondé avec elle s'il n'y est pas (ses travaux durent autant)
+        if let Some(q) = &d.quartier {
+            if self.quartier_sur(case).is_none() {
+                let qid = self.poser(&format!("q_{q}"), case, proprio, true);
+                if let Some(x) = self.batiments.iter_mut().find(|x| x.id == qid) {
+                    x.reste = reste;
+                }
+            }
+            let qb = self.quartier_sur(case).expect("le quartier vient d'être posé");
+            let (ville, face) = (qb.ville, qb.face);
+            let id = self.id();
+            self.batiments.push(Batiment { id, cle: cle.into(), proprio, case, reste, ville, face, ..Default::default() });
+            return id;
+        }
         let id = self.id();
         let mut face = (self.hasard.indice(6) as f64) * std::f64::consts::PI / 3.0;
-        if cle == "pecheur" || cle == "port" {
+        if cle == "pecheur" || cle == "q_port" {
             for dir in 0..6 {
                 if let Some(v) = self.carte.voisin_dir(case, dir) {
                     if !self.carte.cases[v].terre() {
@@ -991,15 +1086,26 @@ impl Partie {
         k.arbres = 0;
         k.bois = 0.0;
         k.bat = Some(id);
-        self.batiments.push(Batiment { id, cle: cle.into(), proprio, case, reste: if immediat { 0 } else { d.duree.max(1) }, ville, face, ..Default::default() });
+        self.batiments.push(Batiment { id, cle: cle.into(), proprio, case, reste, ville, face, ..Default::default() });
         id
     }
 
+    /// Démolit ce qui est sur la case : dans un quartier, sa dernière amélioration ; le quartier lui-même une fois vide.
     pub fn demolir(&mut self, case: usize) -> Result<(), String> {
         let bid = self.carte.cases[case].bat.ok_or("Rien à démolir")?;
+        let cible = self.ameliorations(case).last().map_or(bid, |b| b.id);
+        self.demolir_bat(cible)
+    }
+
+    /// Démolit le bâtiment `bid` (la moitié des matériaux revient à son propriétaire).
+    pub fn demolir_bat(&mut self, bid: u32) -> Result<(), String> {
         let b = self.bat(bid).cloned().ok_or("Rien à démolir")?;
+        let case = b.case;
         if b.cle == "hotel" {
             return Err("On ne démolit pas un hôtel de ville".into());
+        }
+        if self.carte.cases[case].bat == Some(bid) && self.ameliorations(case).next().is_some() {
+            return Err("Le quartier n'est pas vide".into());
         }
         let d = regles().bat(&b.cle).unwrap();
         if let Some(roy) = self.royaume_mut(b.proprio) {
@@ -1010,7 +1116,9 @@ impl Partie {
             }
         }
         self.batiments.retain(|x| x.id != bid);
-        self.carte.cases[case].bat = None;
+        if self.carte.cases[case].bat == Some(bid) {
+            self.carte.cases[case].bat = None;
+        }
         if d.territoire > 0 {
             self.recalculer_territoire();
         }
@@ -1519,6 +1627,7 @@ impl Partie {
 mod essais {
     use super::*;
     use crate::carte::FORMES;
+    use serde_json::json;
 
     #[test]
     fn capitales_placees_sur_chaque_forme() {
@@ -1727,6 +1836,52 @@ mod essais {
     }
 
     #[test]
+    fn france_en_archipel() {
+        for (taille, ville) in [("petite", "Bayonne"), ("moyenne", "Paris"), ("grande", "Clermont-Ferrand")] {
+            let p = Partie::nouvelle(Options { forme: "france".into(), taille: taille.into(), ville: ville.into(), rivaux: 5, ..Options::default() });
+            assert_eq!(p.villes.len(), 6);
+            assert_eq!(p.villes[0].nom, ville, "le joueur dans la ville choisie");
+            let noms: Vec<&str> = p.villes.iter().map(|v| v.nom.as_str()).collect();
+            assert!(noms.iter().all(|n| crate::france::VILLES.iter().any(|v| v.nom == *n)), "{noms:?}");
+            // chacun sur son île (douze îles : les rivaux ne partagent pas la leur), avec de quoi bâtir autour
+            let comps: Vec<i32> = p.villes.iter().map(|v| p.carte.cases[v.case].comp).collect();
+            assert!(comps.iter().enumerate().all(|(i, c)| !comps[..i].contains(c)), "{taille} : {comps:?}");
+            for v in &p.villes {
+                assert_eq!(p.carte.cases[v.case].t, Terrain::Plaine);
+                assert!(p.carte.rayon(v.case, 2).iter().filter(|&&x| p.carte.cases[x].terre()).count() >= 12, "{} : trop peu de terre", v.nom);
+            }
+            assert!(p.carte.rivieres.len() >= 10, "les fleuves : {}", p.carte.rivieres.len());
+            assert!(p.carte.cases.iter().any(|k| k.t == Terrain::Montagne), "les Alpes, les Pyrénées, la Corse");
+        }
+        // une ville inconnue : Paris
+        let mut o = Options { forme: "france".into(), ville: "Atlantide".into(), ..Options::default() };
+        o.borner();
+        assert_eq!(o.ville, "Paris");
+    }
+
+    #[test]
+    fn ancienne_sauvegarde_en_quartiers() {
+        // une partie d'avant les quartiers : un bâtiment par case (le puits à côté de l'hôtel de ville)
+        let mut p = Partie::nouvelle(Options { graine: 5, ..Options::default() });
+        let cap = p.villes[0].case;
+        let libres: Vec<usize> = (0..p.carte.cases.len()).filter(|&c| p.carte.cases[c].bat.is_none() && p.peut_construire("bucheron", c, 0).is_ok()).take(3).collect();
+        let mut ids = Vec::new();
+        for (cle, &c) in ["cabane", "puits", "bucheron"].iter().zip(&libres) {
+            let id = p.id();
+            p.batiments.push(Batiment { id, cle: cle.to_string(), proprio: 0, case: c, ville: Some(p.villes[0].id), ..Default::default() });
+            p.carte.cases[c].bat = Some(id);
+            ids.push(id);
+        }
+        let mut v = serde_json::to_value(&p).unwrap();
+        v["version"] = json!(6);
+        let q = Partie::relire(&v.to_string()).unwrap();
+        assert_eq!(q.quartier_sur(libres[0]).map(|b| b.cle.as_str()), Some("q_residentiel"), "la chaumière dans son quartier");
+        assert!(q.ameliorations(libres[0]).any(|b| b.id == ids[0]));
+        assert!(q.bat(ids[1]).unwrap().case == cap && q.carte.cases[libres[1]].bat.is_none(), "le puits au centre-ville");
+        assert_eq!(q.carte.cases[libres[2]].bat, Some(ids[2]), "le bûcheron reste une exploitation");
+    }
+
+    #[test]
     fn construction_verifiee() {
         let mut p = Partie::nouvelle(Options { graine: 5, ..Options::default() });
         let mer = (0..p.carte.cases.len()).find(|&c| !p.carte.cases[c].terre()).unwrap();
@@ -1735,7 +1890,28 @@ mod essais {
         assert_eq!(p.peut_construire("cabane", loin, 0), Err("Hors de votre territoire".into()));
         let ok = (0..p.carte.cases.len()).find(|&c| p.peut_construire("cabane", c, 0).is_ok()).unwrap();
         p.poser("cabane", ok, 0, false);
-        assert!(p.peut_construire("cabane", ok, 0).is_err());
-        assert!(p.demolir(ok).is_ok());
+        // le quartier résidentiel est fondé avec elle (et bâti en même temps) ; d'autres logements y entrent, pas une scierie
+        let places = regles().places_quartier;
+        let q = p.quartier_sur(ok).unwrap();
+        assert!(q.cle == "q_residentiel" && q.reste == regles().bat("cabane").unwrap().duree.max(1));
+        assert!(p.peut_construire("cabane", ok, 0).is_ok() && p.peut_construire("scierie", ok, 0).is_err());
+        while p.ameliorations(ok).count() < places {
+            p.poser("maison", ok, 0, true);
+        }
+        assert_eq!(p.peut_construire("cabane", ok, 0), Err("Ce quartier est complet".into()));
+        assert_eq!(p.batiments.iter().filter(|b| b.case == ok).count(), places + 1, "une seule case pour le quartier et ses améliorations");
+        let q = p.carte.cases[ok].bat.unwrap();
+        assert!(p.demolir_bat(q).is_err(), "pas le quartier tant qu'il a des maisons");
+        // on démolit les maisons une à une, puis le quartier vide
+        for _ in 0..=places {
+            assert!(p.demolir(ok).is_ok());
+        }
+        assert!(p.carte.cases[ok].bat.is_none() && p.batiments.iter().all(|b| b.case != ok));
+        // le centre-ville est la case de l'hôtel de ville : un puits y va, pas ailleurs
+        let cap = p.villes[0].case;
+        assert!(p.peut_construire("puits", cap, 0).is_ok() && p.peut_construire("puits", ok, 0).is_err());
+        let s0 = p.stats(0).hygiene;
+        p.poser("puits", cap, 0, true);
+        assert!(p.stats(0).hygiene > s0 && p.carte.cases[cap].bat.is_some_and(|b| p.bat(b).unwrap().cle == "hotel"));
     }
 }

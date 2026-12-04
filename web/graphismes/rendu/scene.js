@@ -93,7 +93,6 @@ e.lights = e.add(new LightPools(e));
 e.terrain.waterUniforms.uSeaIce.value = 0.15; // l'hiver, seuls les lacs prennent vraiment la glace
 e.weather.windBase = 0.3;
 e.ambiance.hour = 12;
-e.autoQuality = false; // le niveau est celui du jeu (reglerQualite)
 
 export const renderer = e.renderer;
 export const camera = e.camera;

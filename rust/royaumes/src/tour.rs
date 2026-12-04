@@ -1098,7 +1098,7 @@ impl Partie {
             let bois_: Vec<u32> = self
                 .batiments
                 .iter()
-                .filter(|b| b.proprio == id && b.fini() && !["hotel", "maison_pierre", "hotel_particulier", "immeuble", "eglise", "cathedrale", "tour", "palais", "puits", "fontaine"].contains(&b.cle.as_str()))
+                .filter(|b| b.proprio == id && b.fini() && crate::regles::quartier_de(&b.cle).is_none() && !["hotel", "maison_pierre", "hotel_particulier", "immeuble", "eglise", "cathedrale", "tour", "palais", "puits", "fontaine"].contains(&b.cle.as_str()))
                 .map(|b| b.id)
                 .collect();
             if let Some(&b) = self.hasard.choix(&bois_) {
@@ -1163,7 +1163,7 @@ impl Partie {
         } else if hyg >= 0.6 {
             (format!("🔥 Un incendie à {nom} est maîtrisé grâce aux puits."), "bon")
         } else {
-            let _ = self.demolir(b.case);
+            let _ = self.demolir_bat(b.id);
             (format!("🔥 Incendie ! {nom} part en fumée."), "guerre")
         };
         if b.proprio == 0 {

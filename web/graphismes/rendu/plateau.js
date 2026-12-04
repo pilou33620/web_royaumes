@@ -1,12 +1,17 @@
 // Le plateau des jeux, sur le moteur de web_engine_3D : même interface que plateau.js de web_engine, mais les cases sont les piliers
 // du moteur (Terrain : dessus biseauté, flancs blancs, eau animée), les arbres, buissons, rochers et fleurs sa végétation
-// (Vegetation : au vent, sous la neige), la neige, le gel et la sécheresse ses effets de sol. Restent dessinés ici, à la façon de
-// web_engine : les rivières et les bras de mer (rubans courbes, cascades), le parcellaire des champs, les gisements, les liserés
-// des territoires et les surbrillances.
+// (Vegetation : au vent, sous la neige), la neige, le gel et la sécheresse ses effets de sol, les rivières et leurs cascades
+// les siennes (Rivers). Les bras de mer, les massifs, le parcellaire des champs et les gisements sont dessinés ici avec sa géométrie
+// et ses matériaux (refaits_plateau.js) ; les liserés des territoires luisent la nuit comme ses néons ; les surbrillances sont de
+// l'interface, à la manière du curseur du moteur (BuildTool) : un contour vif (couleur au-delà de 1 : il luit) et un aplat léger.
 // Carte (C) : celle de web_engine (l, h, terrain, riviere, fertile, arbres, foret, gisement, rivieres, et facultatifs bras, biome).
 // Terrain : 0 mer, 1 haut-fond, 2 lac, 3 sable, 4 plaine, 5 colline, 6 montagne.
 import { THREE, scene, geo, posCase, voisin, hache, caseA, chaqueImage, moteur, MER } from './scene.js';
-import { toon, put, fige, lot, cyl, cone, sphere, boite, jeter, MAT } from './toon.js';
+import { fige, lot, jeter, MAT } from './toon.js';
+import { poseP, massif, gisement, parcelle, haie, meule, epouvantail, rubanFlot, mailleFlot } from './refaits_plateau.js';
+import { PAL, geoDe } from '../engine/models.js';
+import { LUEUR } from '../engine/Maquette.js';
+import { makeRng } from '../engine/noise.js';
 import { rectGrid } from '../engine/hex.js';
 import { U as U3 } from '../engine/shared.js';
 
@@ -18,7 +23,7 @@ const groupe = new THREE.Group(); groupe.name = 'plateau';
 scene.add(groupe);
 const e = moteur;
 
-let C = null, H = [], BIO = [], grille = null, familles = [], liseres = null, surb = null, anneau = null, points = null;
+let C = null, H = [], BIO = [], grille = null, familles = [], liseres = null, surb = null, surbBord = null, anneau = null, points = null;
 let saison = 2, neige = 0, gel = 0, sec = 0, crue = 0, sale = 0;
 let E = { arbres: [], foret: [], bati: new Set(), routes: new Set(), traces: new Map(), sigRoutes: '', forts: new Set() };
 let rivPts = new Map(), cascades = [], degages = new Set(), BIO_JEU = new Map(), simple = false, simpleVoulu = false;
@@ -84,8 +89,11 @@ function relief() {
  *  MAT_BERGE : les berges de sable des rivières (boue.js) ; MAT_RIV : l'eau des rivières. */
 export const MAT_SOL = e.terrain.material;
 export const MAT_BERGE = e.rivers.bankMat, MAT_RIV = e.rivers.waterMat;
-const matBras = toon(0x3fa6dc, { transparent: true, opacity: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-const teinterEaux = () => e.rivers.setTint({ flood: crue, dirty: sale, ice: gel, winter: saison === 0 ? neige : 0 });
+// l'eau des bras de mer : le matériau des rivières du moteur (courant, écume, gel), à la teinte des hauts-fonds de sa mer
+const matBras = MAT_RIV.clone(); matBras.onBeforeCompile = MAT_RIV.onBeforeCompile; matBras.customProgramCacheKey = MAT_RIV.customProgramCacheKey; // (clone() ne les copie pas)
+matBras.transparent = true; matBras.opacity = 0.8;
+const GLACE = new THREE.Color(0xeaf3f7);
+const teinterEaux = () => { e.rivers.setTint({ flood: crue, dirty: sale, ice: gel, winter: saison === 0 ? neige : 0 }); matBras.color.copy(e.terrain.waterUniforms.uShallow.value).lerp(GLACE, gel * 0.6); };
 
 // ------------------------------------------------------------------ construction
 /** Construit le plateau d'une carte ; etat (facultatif, comme pour majEtat) : l'état de la partie, pris dès la construction. */
@@ -105,7 +113,7 @@ export function construire(carteServeur, etat) {
   e.fow.init(grille); e.fow.revealAll();
   e.rig.bounds = grille.extent * 0.95;
   if (!superposes) superpositions();
-  surb.count = 0; anneau.visible = false; points.count = 0;
+  surb.count = surbBord.count = 0; anneau.visible = false; points.count = 0;
   if (etat) majEtat(etat, true); else rebatir();
   geler(gel);
 }
@@ -130,63 +138,42 @@ function rebatir() {
   rivPts = new Map([...e.rivers.points()].map(([i, l]) => [i, l.slice()]));
   cascades = e.rivers.falls.map(f => ({ x: f.x, y: f.y + MER, z: f.z }));
   e.lights.setExtra([...E.bati].map(i => { const c = grille.cells[i]; return { x: c.x, y: c.h + 0.03, z: c.z, r: 0.75, c: HALO, k: 0.7 }; }));
-  const BF = lot(), BE = lot(), DE = lot();
+  const BF = { P: [], F: [] }, BE = { P: [], F: [] }, DE = lot();
   bras(BF, BE);
   for (let i = 0; i < N; i++) decor(DE, i);
-  const eauBras = fige(BE, groupe, matBras);
-  for (const m of eauBras.children) { m.castShadow = false; m.renderOrder = -1; }
-  familles = [fige(BF, groupe, MAT), eauBras, fige(DE, groupe, MAT)];
+  const fondBras = mailleFlot(BF, MAT_BERGE, 0xdccf96), eauBras = mailleFlot(BE, matBras); // (le sable des berges du moteur)
+  eauBras.receiveShadow = false; eauBras.renderOrder = -1;
+  groupe.add(fondBras, eauBras);
+  familles = [fondBras, eauBras, fige(DE, groupe, MAT)];
   teinterEaux();
 }
 
 // ------------------------------------------------------------------ décor propre aux jeux : parcellaire des champs, gisements
-const GISEMENTS = { pierre: 0xd0cbbf, fer: 0xb0603a, charbon: 0x2e2e33, or: 0xf0c43a };
 const W = 0.46, D = 0.24, JEU = 0.04;
-const p = (L, g, col, x, y, z, ry = 0) => put(L, g, col, x, y, z, ry, 0);
-const ROCHE = 0x8a8173, ROCHE2 = 0x7a7266, PICS = [[0, -0.05, 1.15], [-0.38, 0.12, 0.72], [0.36, 0.2, 0.62]], S0 = 0.11;
 function decor(L, i) {
   const { x, z, c, r } = posCase(i), y = H[i];
-  if (C.terrain[i] === 6 && !E.bati.has(i) && !degage(i)) {
-    // un massif : trois pics de roche ; la neige descend plus bas l'hiver
-    const bas = saison === 0 || neige > 0.3 ? 0.42 : 0.62;
-    PICS.forEach(([dx, dz, k], j) => {
-      const s = k * S0, ry = hache(i, j, 55) * 6, h = 9.5 * s, hn = h * (1 - bas), rn = 5.6 * s * (1 - bas) * 1.08;
-      p(L, cone(5.6 * s, h, 6), j === 1 ? ROCHE2 : ROCHE, x + dx, y + h / 2, z + dz, ry);
-      p(L, cone(rn, hn, 6), 0xf7f5ee, x + dx, y + h - hn / 2 + 0.002, z + dz, ry);
-    });
-  }
+  // un massif : trois pics de roche ; la neige descend plus bas l'hiver
+  if (C.terrain[i] === 6 && !E.bati.has(i) && !degage(i)) poseP(L, g => massif(g, makeRng('massif' + i), saison === 0 || neige > 0.3 ? 0.42 : 0.62), x, y, z);
   if (C.gisement?.[i]) {
-    // au pied du relief : deux rochers et des cailloux de la couleur du minerai
+    // au pied du relief, à l'écart de la rivière et des routes : l'affleurement et son minerai
     let an = hache(i, 60) * Math.PI * 2; const l = 0.5;
     for (let k = 0; k < 5 && (presRiviere(i, x + Math.cos(an) * l, z + Math.sin(an) * l) || presRoute(i, x + Math.cos(an) * l, z + Math.sin(an) * l)); k++) an += Math.PI / 3;
-    const gx = x + Math.cos(an) * l, gz = z + Math.sin(an) * l;
-    for (let k = 0; k < 2; k++) p(L, sphere(0.07 + hache(i, k, 61) * 0.035, 0), 0x9b958a, gx + (k - 0.5) * 0.12, y + 0.05, gz + (hache(i, k, 62) - 0.5) * 0.08, hache(i, k, 63) * 3);
-    const col = GISEMENTS[C.gisement[i]] ?? 0x9c9c94;
-    for (let k = 0; k < 3; k++) p(L, sphere(0.045, 0), col, gx + (hache(i, k, 64) - 0.5) * 0.26, y + 0.025, gz + 0.07 + (hache(i, k, 65) - 0.5) * 0.14);
+    poseP(L, g => gisement(g, C.gisement[i], makeRng('gisement' + i)), x + Math.cos(an) * l, y, z + Math.sin(an) * l, hache(i, 61) * 6);
   }
   if (!champ(i)) return;
-  // parcellaire : trois bandes de deux parcelles, alignées sur une direction de la case, avec leurs sillons
-  const an = (hache(c, r, 7) * 3 | 0) * Math.PI / 3, ca = Math.cos(an), sa = Math.sin(an);
+  // parcellaire : trois bandes de deux parcelles, alignées sur une direction de la case, avec leurs billons
+  const an = (hache(c, r, 7) * 3 | 0) * Math.PI / 3;
   const CC = sec === 3 ? [0x8a6e4a, 0x7a6040, 0x806848] : saison !== 0 && sec === 2 ? [0xa8824a, 0x94703e, 0x8a6a3c] : saison !== 0 && sec === 1 ? [0xd8c060, 0xc9ad4e, 0xbfa452]
     : saison === 0 ? (neige > 0.3 ? [0xeef2f6, 0xe4eaef] : [0xa08a5a, 0x8f7a4f]) : saison === 1 ? [0x9fd35a, 0x86c24a, 0xb5d86a] : saison === 3 ? [0xc9a35a, 0x6e4e32, 0xa8803f, 0x7a5a3a] : [0xe3c75b, 0xd6b24a, 0xa9c457, 0xc9b24a];
-  const poser = (w, h, d, col, lx, lz) => p(L, boite(w, h, d), col, x + lx * ca + lz * sa, y + h / 2, z - lx * sa + lz * ca, an);
-  if (hache(c, r, 12) < 0.35) { // épouvantail
-    const ex = x + 0.05 * sa, ez = z + 0.05 * ca;
-    p(L, boite(0.008, 0.11, 0.008), 0x5b3a1e, ex, y + 0.055, ez);
-    p(L, boite(0.075, 0.008, 0.008), 0x5b3a1e, ex, y + 0.09, ez, an);
-    p(L, boite(0.034, 0.034, 0.02), 0x8a5a34, ex, y + 0.083, ez, an);
-    p(L, cyl(0.024, 0.024, 0.007, 8), 0xd9b45a, ex, y + 0.117, ez);
-  }
-  for (let b = -1; b <= 1; b++) for (const cote of [-1, 1]) {
-    const col = new THREE.Color(CC[hache(c * 7 + b, r * 5 + cote, 9) * CC.length | 0]), lx = cote * (W + JEU) / 2, lz = b * (D + JEU);
-    poser(W, 0.03, D, col.getHex(), lx, lz);
-    if (saison === 2 && !sec && b === 1 && cote === -1 && hache(c, r, 14) < 0.7) for (const gg of [-0.12, 0.12]) {   // meules de foin, l'été
-      const gx = lx + gg;
-      p(L, cone(0.06, 0.11, 8), 0xd8b45a, x + gx * ca + lz * sa, y + 0.085, z - gx * sa + lz * ca);
-      p(L, sphere(0.025, 0), 0xc9a24a, x + gx * ca + lz * sa, y + 0.14, z - gx * sa + lz * ca);
+  poseP(L, g => {
+    if (hache(c, r, 12) < 0.35) epouvantail(g, 0, 0.05);
+    if (!simple) haie(g, -(1.5 * D + JEU) - 0.03, 2 * W + JEU);
+    for (let b = -1; b <= 1; b++) for (const cote of [-1, 1]) {
+      const lx = cote * (W + JEU) / 2, lz = b * (D + JEU);
+      parcelle(g, lx, lz, W, D, CC[hache(c * 7 + b, r * 5 + cote, 9) * CC.length | 0], saison !== 0 && !simple);
+      if (saison === 2 && !sec && b === 1 && cote === -1 && hache(c, r, 14) < 0.7) for (const gg of [-0.12, 0.12]) meule(g, lx + gg, lz); // meules de foin, l'été
     }
-    if (saison !== 0 && !simple) for (const sl of [-1, 0, 1]) poser(W * 0.9, 0.034, 0.018, col.clone().multiplyScalar(0.8).getHex(), lx, lz + sl * D / 3);   // sillons
-  }
+  }, x, y, z, an);
 }
 /** Centres monde des six parcelles d'une case cultivée (même tracé que le décor), ou null. */
 export function parcelles(i) {
@@ -276,9 +263,7 @@ function troncon(BF, BE, ch, d, f, kl) {
     if (!rivPts.has(i)) rivPts.set(i, []);
     rivPts.get(i).push([q[0], q[1]], [q[0] + px * w, q[1] + pz * w], [q[0] - px * w, q[1] - pz * w]);
   });
-  const fond = pts.map(q => [q[0], q[1], q[2] - 0.006]);
-  p(BF, ruban(fond, larg.map(w => w + 0.025)), 0x8f8879, 0, 0, 0);
-  p(BF, ruban(fond.map(q => [q[0], q[1], q[2] + 0.002]), larg), 0xd2c88f, 0, 0, 0);
+  rubanFlot(BF, pts.map(q => [q[0], q[1], q[2] - 0.006]), larg.map(w => w + 0.11)); // la berge de sable, large comme celle des rivières du moteur
   const bouche = (eau, q, q0, w) => {
     const Q = lieu(eau), dl = Math.hypot(Q[0] - q[0], Q[1] - q[1]), dx = q[0] - q0[0], dz = q[1] - q0[1], l = Math.hypot(dx, dz) || 1;
     return [0.12, 0.24, 0.4, 0.6].map(u => ({ p: [q[0] + dx / l * dl * u, q[1] + dz / l * dl * u, u > 0.2 ? MER + 0.001 : (q[2] + MER) / 2], w: w + (BRAS_MER * kl - w) * u / 0.6 }));
@@ -286,7 +271,7 @@ function troncon(BF, BE, ch, d, f, kl) {
   const n = pts.length, fin = ouv1 ? bouche(ch[f + 1], pts[n - 1], pts[n - 2], larg[n - 1]) : [], debut = ouv0 ? bouche(ch[d - 1], pts[0], pts[1], larg[0]) : [];
   for (const q of fin) { pts.push(q.p); larg.push(q.w); }
   for (const q of debut) { pts.unshift(q.p); larg.unshift(q.w); }
-  p(BE, ruban(pts, larg), 0xffffff, 0, 0, 0);
+  rubanFlot(BE, pts, larg);
 }
 /** Crue (0 à 1 : eau trouble et boueuse) et pollution de l'eau (0 à 1 : vert brun) des rivières ; boue.js les tient à jour. */
 export function teinterRivieres(c, s) { crue = c; sale = s; teinterEaux(); }
@@ -328,8 +313,8 @@ function coin(x, z, r, k, y) { const a = (60 * k - 30) * Math.PI / 180; return [
 function territoires(etat) {
   const couleurs = {};
   for (const r of etat.royaumes || []) couleurs[r.id] = new THREE.Color(r.couleur).offsetHSL(0, 0.12, 0.14);
-  couleurs[99] = new THREE.Color('#4b4b4b');
-  const pr = etat.cases.proprio || [], pos = [], cols = [], sombre = new THREE.Color(0x1a1a1a), gris = new THREE.Color(0x888888);
+  couleurs[99] = new THREE.Color(PAL.dark);
+  const pr = etat.cases.proprio || [], pos = [], cols = [], sombre = new THREE.Color(0x2a2730), gris = new THREE.Color(PAL.grey); // (les sombres et le gris du moteur)
   for (let i = 0; i < pr.length; i++) {
     const o = pr[i];
     if (o < 0) continue;
@@ -337,7 +322,7 @@ function territoires(etat) {
     for (let k = 0; k < 6; k++) {
       const v = voisin(i, k);
       if (v >= 0 && pr[v] === o) continue;
-      for (const [r1, r2, dy, cc] of [[0.9, 0.74, 0, sombre], [0.88, 0.8, 0.004, couleurs[o] || gris]]) {
+      for (const [r1, r2, dy, cc] of [[0.91, 0.8, 0, sombre], [0.89, 0.835, 0.004, couleurs[o] || gris]]) { // (un filet de couleur sur son ombre, fin comme les liserés hexRing du moteur)
         const A = coin(x, z, r1, k, y + dy), B = coin(x, z, r1, k + 1, y + dy), A2 = coin(x, z, r2, k, y + dy), B2 = coin(x, z, r2, k + 1, y + dy);
         pos.push(...A, ...B, ...B2, ...A, ...B2, ...A2);
         for (let w = 0; w < 6; w++) cols.push(cc.r, cc.g, cc.b);
@@ -351,55 +336,47 @@ function territoires(etat) {
   liseres.geometry = g;
 }
 
-// ------------------------------------------------------------------ surbrillances
+// ------------------------------------------------------------------ surbrillances : le curseur du moteur (BuildTool), décliné
+// (mêmes matériaux que lui : sans éclairage ni profondeur ; contour à la couleur × 2, aplat à la couleur × 0,4 et 16 % d'opacité)
 const matLiseres = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-const matSurb = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false, depthTest: false });
-const matAnneau = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false });
-const matPoints = new THREE.MeshBasicMaterial({ color: 0xffe066, depthTest: false, transparent: true });
-for (const m of [matSurb, matAnneau, matPoints]) m.userData.noAO = true;
-const _m = new THREE.Matrix4();
+const matSurb = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.16, depthWrite: false, depthTest: false });
+const matBord = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false });
+const matAnneau = matBord.clone(), matFond = matSurb.clone();
+const matPoints = new THREE.MeshBasicMaterial({ color: new THREE.Color(PAL.yellow).multiplyScalar(2), depthTest: false, transparent: true });
+for (const m of [matSurb, matBord, matAnneau, matFond, matPoints]) m.userData.noAO = true;
+const _m = new THREE.Matrix4(), _c = new THREE.Color();
+const aplat = r => new THREE.CircleGeometry(r, 6).rotateX(-Math.PI / 2).rotateY(Math.PI / 6), contour = (ro, ri) => geoDe(g => g.hexRing(ro, ri, 0, 0xffffff));
 let superposes = false;
 const MAX_SURB = 20000;
 function superpositions() {
   superposes = true;
   liseres = new THREE.Mesh(new THREE.BufferGeometry(), matLiseres);
   groupe.add(liseres);
-  surb = new THREE.InstancedMesh(new THREE.CircleGeometry(0.9, 6).rotateX(-Math.PI / 2).rotateY(Math.PI / 6), matSurb, MAX_SURB);
-  surb.count = 0; surb.frustumCulled = false; surb.renderOrder = 5;
-  const jaune = new THREE.Color(0xe6ff4a); for (let i = 0; i < MAX_SURB; i++) surb.setColorAt(i, jaune);
-  groupe.add(surb);
-  const ring = [];
-  for (let k = 0; k < 6; k++) {
-    const o1 = coin(0, 0, 0.92, k, 0), o2 = coin(0, 0, 0.92, k + 1, 0), i1 = coin(0, 0, 0.77, k, 0), i2 = coin(0, 0, 0.77, k + 1, 0);
-    ring.push(...o1, ...o2, ...i2, ...o1, ...i2, ...i1);
-  }
-  const gr = new THREE.BufferGeometry();
-  gr.setAttribute('position', new THREE.Float32BufferAttribute(ring, 3));
-  anneau = new THREE.Mesh(gr, matAnneau); anneau.visible = false; anneau.renderOrder = 6;
+  surb = new THREE.InstancedMesh(aplat(0.92), matSurb, MAX_SURB); surbBord = new THREE.InstancedMesh(contour(0.93, 0.88), matBord, MAX_SURB);
+  for (const o of [surb, surbBord]) { o.count = 0; o.frustumCulled = false; o.renderOrder = 5; o.setColorAt(0, _c.set(0xe6ff4a)); groupe.add(o); }
+  anneau = new THREE.Group(); anneau.add(new THREE.Mesh(contour(0.93, 0.85), matAnneau), new THREE.Mesh(aplat(0.92), matFond)); anneau.visible = false;
+  for (const o of anneau.children) o.renderOrder = 6;
   groupe.add(anneau);
-  points = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.09, 0.04, 10), matPoints, 500);
+  points = new THREE.InstancedMesh(aplat(0.1), matPoints, 500); // (un jeton hexagonal à plat, qui luit comme le contour)
   points.count = 0; points.frustumCulled = false; points.renderOrder = 6;
   groupe.add(points);
 }
 export function surbrillance(cases, couleur = 0xe6ff4a) {
   let n = 0;
-  const c = new THREE.Color(couleur);
   for (const i of cases) {
     if (n >= MAX_SURB) break;
     const { x, z } = posCase(i);
-    surb.setMatrixAt(n, _m.makeTranslation(x, dessus(i) + 0.03, z));
-    surb.setColorAt(n++, c);
+    _m.makeTranslation(x, dessus(i) + 0.03, z); surb.setMatrixAt(n, _m); surbBord.setMatrixAt(n, _m);
+    surb.setColorAt(n, _c.set(couleur)); surbBord.setColorAt(n++, _c.multiplyScalar(2));
   }
-  surb.count = n;
-  surb.instanceMatrix.needsUpdate = true;
-  if (surb.instanceColor) surb.instanceColor.needsUpdate = true;
+  for (const o of [surb, surbBord]) { o.count = n; o.instanceMatrix.needsUpdate = true; o.instanceColor.needsUpdate = true; }
 }
 export function selection(i, couleur = 0xffffff) {
   if (i == null || i < 0) { anneau.visible = false; return; }
   const { x, z } = posCase(i);
   anneau.visible = true;
   anneau.position.set(x, dessus(i) + 0.045, z);
-  anneau.material.color.setHex(couleur);
+  matAnneau.color.set(couleur).multiplyScalar(2); matFond.color.set(couleur).multiplyScalar(0.4);
 }
 export function trace(cases) {
   let n = 0;
@@ -416,7 +393,8 @@ export function trace(cases) {
 export function animer(dt, t) {
   U.t.value = t;
   if (U.gel.value !== gel) geler(U.gel.value); // l'ancienne météo écrit directement U.gel
-  if (surb && surb.count) surb.material.opacity = 0.36 + Math.sin(t * 4.5) * 0.16;
+  if (surb && surb.count) { matSurb.opacity = 0.2 + Math.sin(t * 4.5) * 0.08; matBord.opacity = 0.8 + Math.sin(t * 4.5) * 0.2; } // (l'aplat et le contour respirent ensemble)
+  matLiseres.color.copy(LUEUR.color); // (les liserés luisent la nuit comme les néons du moteur)
 }
 chaqueImage(animer);
 // après la météo du moteur : la neige au sol, la glace et la sécheresse sont celles que le jeu a données

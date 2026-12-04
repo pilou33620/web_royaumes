@@ -1,7 +1,10 @@
-// Ce que partagent la marine et l'espionnage (maquettes/guerre.html) : écume des sillages, éclairs des canons,
-// gerbes des boulets, langues de feu, pastilles face à la caméra, pavillons qui claquent au vent, petits calculs de cases.
-import { THREE, scene, posCase, voisins, chaqueImage } from './scene.js';
-import { toon, degrade, MAT, CONT, lot, fusion } from './toon.js';
+// Ce que partagent la marine, les sièges et l'espionnage : écume des sillages, éclairs des canons,
+// gerbes des boulets (particules du moteur), langues de feu et médaillons (lueur du moteur), pavillons qui claquent au vent,
+// petits calculs de cases.
+import { THREE, scene, moteur, posCase, chaqueImage } from './scene.js';
+import { toon, MAT, lot, fusion } from './toon.js';
+import { LUEUR } from '../engine/Maquette.js';
+import { langues, etoffe, onduler, signe } from './refaits_guerre.js';
 import { fantassin, PALIERS } from './modeles.js';
 import { carte } from './plateau.js';
 import { climat } from './vie.js';
@@ -12,8 +15,8 @@ export const franchit = (a, b, x) => a < x && b >= x; // un instant x passé ent
 export const capVers = (dx, dz) => Math.atan2(dx, dz); // pour un modèle qui regarde +z
 export const capX = (dx, dz) => -Math.atan2(dz, dx); // pour un modèle qui regarde +x (les navires)
 const _v = new THREE.Vector3();
-/** Un point local d'un objet, en coordonnées du monde. */
-export const versMonde = (o, x, y, z) => { o.updateMatrixWorld(true); return _v.set(x, y, z).applyMatrix4(o.matrixWorld).clone(); };
+/** Un point local d'un objet, dans le repère des jeux (le groupe scene, que le moteur porte à −MER : ce qu'attendent fumées, éclairs, cordages). */
+export const versMonde = (o, x, y, z) => { o.updateMatrixWorld(true); return scene.worldToLocal(_v.set(x, y, z).applyMatrix4(o.matrixWorld)).clone(); };
 
 // ------------------------------------------------------------------ cases
 /** La case est-elle de l'eau (profond, haut-fond, lac) ? */
@@ -36,70 +39,76 @@ export function cheminLisse(pts, iter = 2) {
   return { en, long };
 }
 
-// ------------------------------------------------------------------ écume des sillages : petites boules plates à fleur d'eau
-const NEC = 240;
-const ECUME = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.05, 0), toon(0xf6fbff, { transparent: true, opacity: 0.85, depthWrite: false }), NEC);
-ECUME.count = 0; ECUME.frustumCulled = false; scene.add(ECUME);
-const ecumes = [];
-export function ecume(x, z, k = 0.32, vie = 1.6) { if (ecumes.length >= NEC) ecumes.shift(); ecumes.push({ x, z, k, vie, age: 0 }); }
+// ------------------------------------------------------------------ particules du moteur (Particles.js), à l'échelle des jeux
+/** Une particule du moteur en (x, y, z) du repère des jeux, réduite de k (taille et élan : les types du moteur sont taillés pour ses
+ *  usines et son volcan), poussée de (vx, vy, vz) ; vie : facteur de sa durée. */
+export function particule(type, x, y, z, k = 1, vx = 0, vy = 0, vz = 0, vie = 1) {
+  const P = moteur.particles; if (!P?.enabled) return;
+  const [A, B] = P.systems, a = A.next, b = B.next;
+  P.emit(type, x, y - MER, z);
+  const s = A.next !== a ? A : B, i = s === A ? a : b, j = i * 3; // (la case que le moteur vient d'écrire)
+  s.vel[j] = s.vel[j] * k + vx; s.vel[j + 1] = s.vel[j + 1] * k + vy; s.vel[j + 2] = s.vel[j + 2] * k + vz;
+  s.s0[i] *= k; s.s1[i] *= k; s.life[i] *= vie;
+}
+// ------------------------------------------------------------------ écume des sillages : l'écume du moteur (celle de ses bateaux)
+export function ecume(x, z, k = 0.32, vie = 1.6) { particule('foam', x, MER + 0.02, z, k * 1.2, 0, 0, 0, vie / 2); }
 
-// ------------------------------------------------------------------ éclairs des canons et gerbes des boulets
-export const tache = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), d = g.createRadialGradient(32, 32, 0, 32, 32, 32); d.addColorStop(0, 'rgba(255,255,255,1)'); d.addColorStop(0.35, 'rgba(255,255,255,.6)'); d.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = d; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
-const NEL = 120, pE = new Float32Array(NEL * 3), cE = new Float32Array(NEL * 3);
-const geoE = new THREE.BufferGeometry();
-geoE.setAttribute('position', new THREE.BufferAttribute(pE, 3)); geoE.setAttribute('color', new THREE.BufferAttribute(cE, 3)); geoE.setDrawRange(0, 0);
-const ECLATS = new THREE.Points(geoE, new THREE.PointsMaterial({ map: tache, size: 0.26, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-ECLATS.frustumCulled = false; scene.add(ECLATS);
-const eclats = [];
-export function eclat(p, fort = 1) { if (eclats.length > NEL - 2) return; eclats.push({ x: p.x, y: p.y, z: p.z, vie: 0.18 }); if (fort > 1) eclats.push({ x: p.x, y: p.y + 0.01, z: p.z, vie: 0.12 }); }
-const NGE = 160;
-const GERBES = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 1, 1, 6).translate(0, 0.5, 0), new THREE.MeshToonMaterial({ color: 0xf2fbff, gradientMap: degrade }), NGE);
-GERBES.frustumCulled = false; GERBES.count = 0; scene.add(GERBES);
-const gerbes = [];
-export function gerbe(x, z, h = 1) { if (gerbes.length < NGE) gerbes.push({ x, z, age: 0, h }); }
+// ------------------------------------------------------------------ éclairs des canons (flamme du moteur, brève) et gerbes des boulets (gouttes et écume)
+export function eclat(p, fort = 1) { for (let n = fort > 1 ? 2 : 1; n--;) particule('fire', p.x, p.y, p.z, 0.3 * Math.min(fort, 1.6), 0, 0.48 * Math.min(fort, 1.6), 0, 0.5); } // (vy : la flamme du moteur tombe, celle-ci reste à la bouche)
+export function gerbe(x, z, h = 1) {
+  for (let n = 0; n < 6; n++) particule('bounce', x, MER + 0.01, z, 0.45, 0, 0.75 * h, 0, 1.4);
+  for (let n = 0; n < 2; n++) particule('splash', x, MER + 0.03, z, 0.9, 0, 0.3 * h, 0, 2); particule('foam', x, MER + 0.02, z, 0.5);
+}
 
-// ------------------------------------------------------------------ feu : trois langues de flamme, animées
-const M_FLAMME = new THREE.MeshBasicMaterial({ color: 0xff9a2a }), M_FLAMME2 = new THREE.MeshBasicMaterial({ color: 0xffd34d });
-const LANGUES = [[0, 0, 0.5, M_FLAMME], [0.18, 0.1, 0.34, M_FLAMME2], [-0.15, -0.12, 0.38, M_FLAMME]].map(([dx, dz, h, m]) => [new THREE.ConeGeometry(0.12, h, 5).translate(0, h / 2, 0), dx, dz, m]);
-const feux = new Set();
-/** Un feu posé dans parent (invisible au départ) ; animé tant qu'il est visible. */
-export function feu(parent, x, y, z, s = 1) {
+// ------------------------------------------------------------------ feu : trois langues de flamme (lueur du moteur), animées, et leurs braises
+const feux = new Set(), _f = new THREE.Vector3();
+/** Un feu posé dans parent (invisible au départ) ; animé tant qu'il est visible (auto faux : l'appelant appelle animFeu). */
+export function feu(parent, x, y, z, s = 1, auto = true) {
   const g = new THREE.Group(); g.position.set(x, y, z); g.scale.setScalar(s);
-  for (const [geo, dx, dz, m] of LANGUES) { const c = new THREE.Mesh(geo, m); c.position.set(dx, 0, dz); g.add(c); }
-  parent.add(g); g.visible = false; feux.add(g);
+  langues().forEach((geo, i) => { const c = new THREE.Mesh(geo, LUEUR); c.position.set([0, 0.18, -0.15][i], 0, [0, 0.1, -0.12][i]); g.add(c); });
+  parent.add(g); g.visible = false; if (auto) feux.add(g);
   return g;
+}
+/** Les langues dansent ; de temps en temps une braise du moteur s'en échappe, à la taille du feu. */
+export function animFeu(g, t) {
+  g.children.forEach((c, i) => c.scale.set(1 + Math.sin(t * 13 + i) * 0.2, 1 + Math.sin(t * 17 + i * 2) * 0.3, 1 + Math.cos(t * 11 + i) * 0.2));
+  if (Math.random() < 0.06) { const k = _f.setFromMatrixColumn(g.matrixWorld, 1).length(), p = scene.worldToLocal(g.getWorldPosition(_f)); particule('ember', p.x, p.y + k * 0.4, p.z, Math.min(1, k * 1.1), 0, 0, 0, 0.6); }
 }
 /** Oublie un feu (son parent est jeté) ; les géométries des flammes sont partagées et restent. */
 export const oublierFeu = g => feux.delete(g);
 
-// ------------------------------------------------------------------ pastilles face à la caméra (« ! », rouleau de plans…)
-export function pastille(dessin, taille = 0.13) {
-  const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d');
-  dessin(g);
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+// ------------------------------------------------------------------ médaillons face à la caméra (« ! », étoile des plans volés)
+const SIGNES = {};
+/** Un médaillon du genre '!' ou 'etoile' (géométrie partagée, lueur du moteur), large de taille, caché au départ ; rien à libérer. */
+export function pastille(genre, taille = 0.13) {
+  const s = new THREE.Mesh(SIGNES[genre] ||= signe(genre), LUEUR);
   s.scale.setScalar(taille); s.renderOrder = 10; s.visible = false;
+  s.onBeforeRender = (r, sc, camera) => s.quaternion.copy(camera.quaternion); // (son parent n'est pas tourné)
   return s;
 }
+
+/** Le fond rond d'une pastille dessinée sur un canevas 96 × 96. */
 export const rond = (g, fond) => { g.fillStyle = fond; g.beginPath(); g.arc(48, 48, 40, 0, 7); g.fill(); g.lineWidth = 7; g.strokeStyle = '#24180f'; g.stroke(); };
 
-// ------------------------------------------------------------------ pavillons : géométries partagées par taille, ondulées une fois par image
+// ------------------------------------------------------------------ pavillons : étoffes partagées par taille, ondulées une fois par image
 const PAVS = new Map(), MATS_PAV = new Map();
 function geoPav(w, h) {
   const k = w + 'x' + h;
-  let p = PAVS.get(k);
-  if (!p) { p = { g: new THREE.PlaneGeometry(w, h, 6, 1).translate(w / 2, 0, 0), w }; PAVS.set(k, p); }
-  return p.g;
+  let g = PAVS.get(k);
+  if (!g) { g = etoffe(w, h); g.userData.partage = true; PAVS.set(k, g); }
+  return g;
 }
+/** Le matériau d'un pavillon : celui du moteur, à la couleur du royaume (les lés de l'étoffe la nuancent). */
 export function matPav(col) {
   const k = String(col);
   let m = MATS_PAV.get(k);
-  if (!m) { m = toon(new THREE.Color(col), { side: THREE.DoubleSide }); MATS_PAV.set(k, m); }
+  if (!m) { m = toon(new THREE.Color(col), { vertexColors: true }); MATS_PAV.set(k, m); }
   return m;
 }
-/** Un pavillon (plan qui flotte vers +x local) posé dans parent. */
+/** Un pavillon (étoffe qui flotte vers +x local) posé dans parent. */
 export function drapeau(parent, col, x, y, z, w = 1.3, h = 0.85, ry = 0) {
   const m = new THREE.Mesh(geoPav(w, h), matPav(col));
-  m.position.set(x, y, z); m.rotation.y = ry; parent.add(m);
+  m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; parent.add(m);
   return m;
 }
 
@@ -108,39 +117,15 @@ const cacheSol = new Map();
 export function soldat(parent, roy, palier, genre = 'ligne', ech = 0.045) {
   const cle = `${roy}|${palier}|${genre}`;
   let r = cacheSol.get(cle);
-  if (!r) { const L = lot(); fantassin(L, PALIERS[palier] || PALIERS[0], 0, 0, roy, genre); r = { g: fusion(L.g), o: fusion(L.o) }; cacheSol.set(cle, r); }
-  const g = new THREE.Group(); g.add(new THREE.Mesh(r.g, MAT), new THREE.Mesh(r.o, CONT));
+  if (!r) { const L = lot(); fantassin(L, PALIERS[palier] || PALIERS[0], 0, 0, roy, genre); r = fusion(L.g); cacheSol.set(cle, r); }
+  const g = new THREE.Group(); g.add(new THREE.Mesh(r, MAT));
   g.scale.setScalar(ech); parent.add(g);
   return g;
 }
 
 // ------------------------------------------------------------------ animation commune
-const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 chaqueImage((dt, t) => {
   const ve = climat.vent || 0.3;
-  for (const [, p] of PAVS) {
-    const pos = p.g.attributes.position;
-    for (let i = 0; i < pos.count; i++) { const u = pos.getX(i) / p.w; pos.setZ(i, Math.sin(t * (5 + ve * 6) - u * 5) * u * 0.16 * p.w); }
-    pos.needsUpdate = true;
-  }
-  // écume
-  let n = 0;
-  for (let i = ecumes.length - 1; i >= 0; i--) { const e = ecumes[i]; e.age += dt; if (e.age > e.vie) ecumes.splice(i, 1); }
-  for (const e of ecumes) {
-    const u = e.age / e.vie, s = (0.6 + e.age * 0.7) * e.k * (u > 0.7 ? (1 - u) / 0.3 : 1);
-    _m.compose(_p.set(e.x, MER + 0.004, e.z), _q, _s.set(s, s * 0.35, s)); ECUME.setMatrixAt(n++, _m);
-  }
-  ECUME.count = n; ECUME.instanceMatrix.needsUpdate = true;
-  // éclairs
-  n = 0;
-  for (let i = eclats.length - 1; i >= 0; i--) { const e = eclats[i]; e.vie -= dt; if (e.vie <= 0) eclats.splice(i, 1); }
-  for (const e of eclats) { const f = Math.min(1, e.vie / 0.1); pE.set([e.x, e.y, e.z], n * 3); cE.set([f, 0.82 * f, 0.38 * f], n * 3); n++; }
-  geoE.setDrawRange(0, n); geoE.attributes.position.needsUpdate = geoE.attributes.color.needsUpdate = true;
-  // gerbes
-  n = 0;
-  for (let i = gerbes.length - 1; i >= 0; i--) { const g = gerbes[i]; g.age += dt; if (g.age > 0.9) gerbes.splice(i, 1); }
-  for (const g of gerbes) { const h = Math.sin(g.age / 0.9 * Math.PI) * 0.19 * g.h, r = 0.024 + g.age * 0.025; _m.compose(_p.set(g.x, MER, g.z), _q, _s.set(r, Math.max(0.001, h), r)); GERBES.setMatrixAt(n++, _m); }
-  GERBES.count = n; GERBES.instanceMatrix.needsUpdate = true;
-  // feux
-  for (const g of feux) if (g.visible) g.children.forEach((c, i) => c.scale.set(1 + Math.sin(t * 13 + i) * 0.2, 1 + Math.sin(t * 17 + i * 2) * 0.3, 1 + Math.cos(t * 11 + i) * 0.2));
+  for (const g of PAVS.values()) onduler(g, t * (5 + ve * 6), 0.16);
+  for (const g of feux) if (g.visible) animFeu(g, t);
 });

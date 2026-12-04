@@ -2,10 +2,12 @@
 //  Caméra « maquette » : déplacement à la main (on attrape le sol), zoom vers le doigt/curseur,
 //  rotation. Plus on zoome, plus la caméra s'incline vers l'horizon (comme sur les captures).
 //  Souris : glisser = déplacer · clic droit/Maj = tourner/incliner · molette = zoom
-//  Tactile : 1 doigt = déplacer · 2 doigts = zoom + rotation · Clavier : ZQSD/flèches, A/E, +/−
+//  Tactile : 1 doigt = déplacer · 2 doigts = zoom + rotation · bulle (rig.bulle()) = tourner / incliner · Clavier : ZQSD/flèches, A/E, +/−
 // ─────────────────────────────────────────────────────────────
 import * as THREE from '../three/three.module.js';
 import { clamp, lerp, smoothstep } from './noise.js';
+
+const TILT_MAX = 1.3; // assez pour revoir la carte de haut même au zoom le plus fort
 
 export class CameraRig {
   constructor(engine) {
@@ -111,6 +113,49 @@ export class CameraRig {
 
   focus(x, z, dist, y = 0.3) { this.target.set(x, y, z); if (dist) this.dist = this.goalDist = dist; this.vel.set(0, 0, 0); this.apply(true); }
 
+  /** Bulle d'orientation (coin de l'écran) : glisser à gauche/droite = tourner, haut/bas = incliner ;
+   *  toucher = nord en haut et vue plongeante (ou retour à l'inclinaison normale si on y est déjà). */
+  bulle(parent = document.body) {
+    const b = document.createElement('div'), NS = 'http://www.w3.org/2000/svg';
+    b.className = 'bulle-cam'; b.title = 'Glisser : tourner / incliner · toucher : vue de haut, nord en haut';
+    b.setAttribute('role', 'slider'); b.setAttribute('aria-label', 'Orientation de la caméra');
+    b.style.cssText = 'position:fixed;right:calc(12px + var(--sr, 0px));bottom:calc(150px + var(--sb, 0px));width:64px;height:64px;border-radius:50%;z-index:12;touch-action:none;cursor:grab;user-select:none;'
+      + 'background:radial-gradient(circle at 35% 30%,#ffffffee,#dfe6ecd0 45%,#8e9aa6c0 100%);box-shadow:0 6px 16px #0004,inset 0 -4px 10px #0003';
+    b.innerHTML = `<svg viewBox="-32 -32 64 64" width="64" height="64" style="pointer-events:none">
+      <ellipse class="sol" rx="22" ry="22" fill="#6f9a5a55" stroke="#3d5a36" stroke-width="1.5"/>
+      <g class="rose"><path d="M0,-22 L5,0 L0,4 L-5,0Z" fill="#d6453a"/><path d="M0,22 L5,0 L0,-4 L-5,0Z" fill="#f4f1ea" stroke="#0003" stroke-width=".5"/>
+      <text y="-24" text-anchor="middle" font-size="8" font-weight="700" fill="#33302c">N</text></g></svg>`;
+    parent.appendChild(b);
+    const sol = b.querySelector('.sol'), rose = b.querySelector('.rose');
+    let v = {};
+    this._majBulle = () => {
+      const p = this.pitch(), s = Math.max(0.12, Math.sin(p)), y = this.yaw;
+      if (v.p === p && v.y === y) return; v = { p, y };
+      sol.setAttribute('ry', (22 * s).toFixed(1));
+      // le nord du monde (−z) vu par la caméra, écrasé comme le sol
+      rose.setAttribute('transform', `scale(1 ${s.toFixed(3)}) rotate(${(y * 180 / Math.PI).toFixed(1)})`);
+    };
+    let g = null;
+    b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); try { b.setPointerCapture(e.pointerId); } catch { /* ignoré */ } g = { x: e.clientX, y: e.clientY, m: 0 }; b.style.cursor = 'grabbing'; });
+    b.addEventListener('pointermove', e => {
+      if (!g) return;
+      const dx = e.clientX - g.x, dy = e.clientY - g.y; g.x = e.clientX; g.y = e.clientY; g.m += Math.abs(dx) + Math.abs(dy);
+      this.goalYaw -= dx * 0.015;
+      this.goalTilt = clamp(this.goalTilt + dy * 0.01, -0.3, TILT_MAX);
+    });
+    const fin = e => {
+      if (!g) return; b.style.cursor = 'grab';
+      if (e.type === 'pointerup' && g.m < 6) {
+        this.goalYaw = Math.round(this.yaw / (2 * Math.PI)) * 2 * Math.PI; // nord en haut, par le plus court
+        this.goalTilt = this.pitch() > 1.15 ? 0 : clamp(this.tilt + 1.3 - this.pitch(), -0.3, TILT_MAX);
+      }
+      g = null;
+    };
+    b.addEventListener('pointerup', fin); b.addEventListener('pointercancel', fin);
+    this._majBulle();
+    return b;
+  }
+
   _bind() {
     const d = this.dom;
     d.style.touchAction = 'none';
@@ -158,7 +203,7 @@ export class CameraRig {
     if (this.pointers.size === 1) {
       if (this.rotating) {
         this.yaw = this.goalYaw = this.yaw - dx * 0.006;
-        this.tilt = this.goalTilt = clamp(this.tilt + dy * 0.004, -0.3, 0.5);
+        this.tilt = this.goalTilt = clamp(this.tilt + dy * 0.004, -0.3, TILT_MAX);
         this.apply();
       } else if (this.moved > 4 || p.btn === 0) {
         const p1 = this.groundPoint(e.clientX, e.clientY);
@@ -202,6 +247,7 @@ export class CameraRig {
   }
 
   update(dt) {
+    if (this._majBulle) this._majBulle();
     // Inertie après un lancer
     if (this.pointers.size === 0 && this.vel.lengthSq() > 0.0001) {
       this.panBy(this.vel.x * dt, this.vel.z * dt);

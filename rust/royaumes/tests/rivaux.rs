@@ -59,6 +59,7 @@ const CARTES: u64 = 4;
 fn dix_ans(forme: &str, difficulte: f64, graine: u64) -> Prosperite {
     let mut p = Partie::nouvelle(Options { graine, forme: forme.into(), difficulte, brigands: false, ..Options::default() });
     let n = p.royaumes.len();
+    let capitales: Vec<usize> = (0..n).map(|k| p.capitale(k as i32).map_or(usize::MAX, |i| p.villes[i].case)).collect();
     let mut famine = vec![0u32; n];
     for _ in 0..120 {
         p.fin_du_mois();
@@ -68,14 +69,15 @@ fn dix_ans(forme: &str, difficulte: f64, graine: u64) -> Prosperite {
             assert!(r.stock.values().all(|&v| v >= 0.0), "{forme} : réserves négatives chez {} : {:?}", r.nom, r.stock);
             assert!(r.pop >= 1);
         }
-        if p.fin.is_some() {
-            break;
-        }
+        // le joueur, passif, peut tomber : on continue comme après « Continuer la partie », pour juger les rivaux sur dix ans
+        p.sans_victoire = true;
     }
     let mut x = Prosperite::default();
     for k in 1..n {
         let id = k as i32;
-        if !p.royaumes[k].vivant {
+        // perdre sa capitale à la guerre (il ne reste qu'une colonie) compte comme être conquis
+        let capitale_prise = p.ville_a(capitales[k]).is_none_or(|i| p.villes[i].proprio != id);
+        if !p.royaumes[k].vivant || capitale_prise {
             println!("  {forme} {difficulte} (graine {graine}) : {} a été conquis", p.royaumes[k].nom);
             x.conquis += 1;
             continue;

@@ -2,16 +2,19 @@
 // travaux des champs, métiers des bâtiments, fêtes, armées (exercice, tambour, bivouac), train, fenêtres et lanternes la nuit.
 // Tout est décor : rien ici ne touche aux règles. Les personnages sont de petits modèles en boîtes (unités de web_power,
 // réduits par ECH), regroupés par modèle en InstancedMesh ; ils ne sont reconstruits que quand l'état change (majVie).
-import { THREE, scene, posCase, chaqueImage, hache, cam, voisins, qualite } from './scene.js';
+import { THREE, scene, posCase, chaqueImage, hache, cam, camera, voisins, qualite, moteur } from './scene.js';
+import { LUEUR } from '../engine/Maquette.js';
 import * as P from './plateau.js';
 // ce que monde.js (bâtiments et armées de web_royaumes) prête à la vie ; il s'y inscrit lui-même : sans lui (web_power), rien
 export const MONDE = {};
-import { MAT, CONT, toon, put, fige, lot, fusion, boite, cyl, cone, sphere, jeter } from './toon.js';
+import { MAT, toon, put, fige, lot, fusion, jeter } from './toon.js';
+import { MODELES_VIE, bivouacVie, tambourVie, cordeVie } from './refaits_vie.js';
 
 /** Le temps qu'il fait et l'heure du jour (tenus à jour par meteo.js). */
 export const climat = { genre: 'soleil', froid: true, vent: 0.3, dir: 0, nuages: 3, gris: 0, oiseaux: true, pluie: false, neige: false, gel: 0, saison: 2, heure: 'jour', jour: 1, aube: 0, nuit: 0, arc: false,
   // effets posés par meteo.js (sec, poudre, pluieForte), boue.js (apresPluie) ou par le jeu (pollution, eauSale : web_power), de 0 à 1
   sec: 0, poudre: 1, pluieForte: false, apresPluie: false, pollution: 0, eauSale: 0, famine: false };
+import { guirlandeVie, clochetonVie, clocheVie, fleurVie, bonhommeVie, traverseVie, railVie, ballastVie, drapVie, epiVie, flammeVie } from './refaits_vie.js';
 const ECH = 0.04, ECH_BAT = 0.1, DALLE = 0.025, MER = -0.15;
 const JOUR = () => climat.heure !== 'nuit';
 const PLUIE = () => climat.pluie;
@@ -19,83 +22,78 @@ const dehors = () => JOUR() && !PLUIE();
 // le marché se tient le matin : on remballe dans l'après-midi (le jour du cycle dure 300 s, meteo.js)
 const MATIN = () => climat.phase === 'aube' || (climat.phase === 'jour' && (climat.p || 0) < 170);
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _v = new THREE.Vector3(), _c = new THREE.Color(), _e = new THREE.Euler();
-const tache = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), d = g.createRadialGradient(32, 32, 0, 32, 32, 32); d.addColorStop(0, 'rgba(255,255,255,1)'); d.addColorStop(0.35, 'rgba(255,255,255,.6)'); d.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = d; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+// ------------------------------------------------------------------ les effets du moteur, dans le repère des modules (y − MER)
+// Fumées, poussières, étincelles, feuilles, confettis… : tout passe par les particules du moteur (Particles.js), qui les éclaire selon
+// l'heure, les pousse au vent et les fond dans la brume. Les autres modules (quartiers, chroniques) se servent ici.
+const PART = moteur.particles, TEINTES_P = new Map(), ECLAIREES = [], _lu = new THREE.Vector3();
+/** La matrice monde d'un objet, ramenée au repère des modules : leur groupe `scene` est remonté de −MER dans la scène du moteur, et ce
+ *  qu'on y pose d'après une matrice monde serait remonté deux fois. */
+export const matModules = (o, cible = new THREE.Matrix4()) => { cible.copy(o.matrixWorld); cible.elements[13] += MER; return cible; };
+/** Le rang d'une teinte de plus pour les particules du moteur ; eclairee : elle s'assombrit la nuit comme ses feuilles et son écume
+ *  (faux : une teinte de braise, pour le système additif) ; force : un éclat de plus (braises). */
+export function teinteParticule(hex, eclairee = true, force = 1) {
+  const cle = `${hex}|${eclairee}|${force}`; let i = TEINTES_P.get(cle);
+  if (i === undefined) {
+    if (PART.cols.length >= 255) return PART.cols.length - 1; // (le rang tient sur un octet)
+    i = PART.cols.push(new THREE.Color(hex).multiplyScalar(force)) - 1; TEINTES_P.set(cle, i);
+    if (eclairee) ECLAIREES.push([i, PART.cols[i].clone()]);
+  }
+  return i;
+}
+/** Une particule du moteur en (x, y, z) du repère des modules. T : le nom d'un type du moteur ('smoke', 'steam', 'fire', 'ember',
+ *  'splash', 'foam', 'dust', 'spark'…), ou un type sur mesure dans les mêmes termes : { sys (0 : boules éclairées, 1 : braises additives),
+ *  life [min, max], size [début, fin], alpha, col (rang de teinte), rise, spread, gravity, drift (prise au vent), heat }.
+ *  Rend le rang de la particule dans son système (−1 : particules coupées). */
+export function particule(T, x, y, z, vx = 0, vy = 0, vz = 0) {
+  if (!PART.enabled) return -1;
+  const nom = typeof T === 'string', s = PART.systems[nom ? (T === 'ember' || T === 'fire' || T === 'spark' || T === 'bomb' ? 1 : 0) : T.sys], i = s.next;
+  PART.emit(nom ? T : T.sys ? 'ember' : 'smoke', x, y - MER, z, vx, vy, vz);
+  if (nom) return i;
+  // shortcut: emit ne connaît que les types de Particles.js ; un type sur mesure est écrit après coup dans ses tableaux (comme l'écume
+  // de refaits_voies.js) ; à remplacer si le moteur apprend à enregistrer des types.
+  const sp = T.spread || 0, r = () => 0.8 + Math.random() * 0.4;
+  s.type[i] = T; s.colIdx[i] = T.col;
+  s.vel[i * 3] = (Math.random() - 0.5) * sp + vx; s.vel[i * 3 + 1] = (T.rise || 0) * (0.7 + Math.random() * 0.6) + vy; s.vel[i * 3 + 2] = (Math.random() - 0.5) * sp + vz;
+  s.life[i] = T.life[0] + Math.random() * (T.life[1] - T.life[0]); s.s0[i] = T.size[0] * r(); s.s1[i] = T.size[1] * r();
+  return i;
+}
+/** n points lumineux reposés à chaque image (lanternes, fenêtres, braises, yeux) : le rendu des braises du moteur (cœur chaud et halo,
+ *  additif, fondu dans la brume). o.mettre(p, couleur, force) puis o.fin() une fois par image. taille : diamètre dans le monde ;
+ *  avance : un point n'a qu'une profondeur, on l'avance vers la caméra pour que le mur qui le porte ne le coupe pas. */
+export function lueurs(n, taille, avance = 0) {
+  const g = new THREE.BufferGeometry(), pos = new THREE.BufferAttribute(new Float32Array(n * 3), 3), col = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+  g.setAttribute('position', pos); g.setAttribute('aColor', col); g.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(n).fill(taille), 1));
+  g.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1)); g.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(n), 1)); g.setDrawRange(0, 0);
+  const o = new THREE.Points(g, PART.systems[1].pts.material); o.frustumCulled = false; o.renderOrder = 6; o.visible = false; scene.add(o); o.nb = 0;
+  o.mettre = (p, c, k = 1) => {
+    if (o.nb >= n) return;
+    if (avance) _lu.set(camera.position.x, camera.position.y + MER, camera.position.z).sub(p).setLength(avance).add(p); else _lu.copy(p);
+    k *= 0.6; // (le cœur d'une braise du moteur est plus vif que son halo)
+    pos.setXYZ(o.nb, _lu.x, _lu.y, _lu.z); col.setXYZ(o.nb++, c.r * k, c.g * k, c.b * k);
+  };
+  o.fin = () => { g.setDrawRange(0, o.nb); pos.needsUpdate = col.needsUpdate = true; o.visible = o.nb > 0; o.nb = 0; };
+  return o;
+}
 
-// ------------------------------------------------------------------ fumées : boules toon qui montent et grossissent
-const NFUM = 700;
-const FUM = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.05, 0), toon(0xffffff, { transparent: true, opacity: 0.8, depthWrite: false }), NFUM);
-FUM.count = 0; FUM.frustumCulled = false; FUM.setColorAt(0, _c.set(0xffffff)); scene.add(FUM);
-const bouffees = [];
-const TEINTE = { blanche: new THREE.Color(0xf6f4ee), noire: new THREE.Color(0x55504a), poudre: new THREE.Color(0xf4f1ea), poussiere: new THREE.Color(0xb59a74) };
-/** Une bouffée de fumée : genre 'blanche', 'noire', 'poudre' ou 'poussiere' (travaux, impacts) ; k : taille (salves de l'armée). */
+// ------------------------------------------------------------------ fumées : celles du moteur (smoke, dark, steam, dust), à l'échelle des cheminées des quartiers
+const FUMEES = {
+  blanche: { sys: 0, life: [2.6, 3.6], size: [0.1, 0.5], rise: 0.2, spread: 0.04, alpha: 0.55, col: 1 },
+  noire: { sys: 0, life: [2.6, 3.6], size: [0.1, 0.5], rise: 0.2, spread: 0.05, alpha: 0.6, col: 2 },
+  poudre: { sys: 0, life: [1.8, 2.6], size: [0.1, 0.5], rise: 0.12, spread: 0.08, alpha: 0.6, col: 0 },
+  poussiere: { sys: 0, life: [2.2, 3.2], size: [0.1, 0.5], rise: 0.1, spread: 0.1, alpha: 0.4, col: 8 },
+};
+const EST_FUMEE = new Set(Object.values(FUMEES));
 /** Efface toutes les fumées en cours (une vitrine qui change ce qu'elle montre). */
-export function viderFumees() { bouffees.length = 0; }
+export function viderFumees() { const s = PART.systems[0]; for (let i = 0; i < s.n; i++) if (EST_FUMEE.has(s.type[i])) s.age[i] = 99; }
+/** Une bouffée de fumée : genre 'blanche', 'noire', 'poudre' ou 'poussiere' (travaux, impacts) ; k : taille (salves de l'armée). */
 export function bouffee(x, y, z, genre = 'blanche', k) {
   if (qualite.part < 1 && genre !== 'poudre' && Math.random() > qualite.part) return;  // qualité légère : moins de fumées
-  if (bouffees.length >= NFUM) bouffees.shift();
-  bouffees.push({ x, y, z, age: 0, c: TEINTE[genre] || TEINTE.blanche, k: k ?? (genre === 'poudre' ? 2.6 : 1), vie: genre === 'poudre' ? 2.2 : 3 });
-}
-function majFumees(dt) {
-  const vx = Math.cos(climat.dir) * climat.vent * 0.12 + 0.03, vz = Math.sin(climat.dir) * climat.vent * 0.12;
-  let n = 0;
-  for (let i = bouffees.length - 1; i >= 0; i--) { const b = bouffees[i]; b.age += dt; if (b.age > b.vie) { bouffees.splice(i, 1); continue; } b.y += dt * 0.18; b.x += vx * dt; b.z += vz * dt; }
-  for (const b of bouffees) {
-    const u = b.age / b.vie, s = (0.6 + b.age * 0.7) * b.k * (u > 0.75 ? (1 - u) / 0.25 : 1);
-    _m.compose(_p.set(b.x, b.y, b.z), _q.identity(), _s.set(s, s, s)); FUM.setMatrixAt(n, _m); FUM.setColorAt(n++, b.c);
-  }
-  FUM.count = n; FUM.instanceMatrix.needsUpdate = true; FUM.instanceColor.needsUpdate = true;
+  const i = particule(FUMEES[genre] || FUMEES.blanche, x, y, z); if (i < 0) return;
+  const s = PART.systems[0]; k ??= genre === 'poudre' ? 2.6 : 1; s.s0[i] *= k; s.s1[i] *= k;
 }
 
 // ------------------------------------------------------------------ modèles (unités de web_power : cases de 10)
-const PATTES = (dx, dz, h, w, c) => [[-dx, -dz], [-dx, dz], [dx, -dz], [dx, dz]].map(([x, z]) => [boite(w, h, w), x, h / 2, z, c]);
-const roue = (x, z, r = 0.38) => [cyl(r, r, 0.22, 8).rotateX(Math.PI / 2), x, r, z, 0x2a2622];
-const BICHE = [[boite(1.3, 0.55, 0.45), 0, 1.05, 0, 0x9a6a3a], [boite(1, 0.14, 0.4), 0, 0.78, 0, 0xe8dcc8], [boite(0.28, 0.62, 0.26), 0.6, 1.45, 0, 0x9a6a3a], [boite(0.5, 0.28, 0.26), 0.8, 1.8, 0, 0x8a5c32], [boite(0.1, 0.2, 0.08), 0.68, 2.02, 0.1, 0x6b4a2a], [boite(0.1, 0.2, 0.08), 0.68, 2.02, -0.1, 0x6b4a2a], [boite(0.12, 0.16, 0.14), -0.7, 1.2, 0, 0xf4f1ea], ...PATTES(0.45, 0.14, 0.8, 0.12, 0x6b4a2a)];
-const PAYSAN = chemise => [[boite(0.3, 0.9, 0.24), 0, 0.45, 0.16, 0x5a4632], [boite(0.3, 0.9, 0.24), 0, 0.45, -0.16, 0x5a4632], [boite(0.5, 0.95, 0.75), 0, 1.35, 0, chemise], [sphere(0.28, 1), 0.02, 2.1, 0, 0xf0c9a0], [cyl(0.55, 0.55, 0.08, 10), 0, 2.36, 0, 0xd9b45a], [cyl(0.25, 0.3, 0.25, 8), 0, 2.5, 0, 0xd9b45a]];
-const ATTELAGE = dx => [[boite(1.9, 0.85, 0.7), dx, 1.35, 0, 0x8a5a32], [boite(0.45, 0.9, 0.4), dx + 0.95, 1.95, 0, 0x8a5a32], [boite(0.7, 0.35, 0.35), dx + 1.25, 2.3, 0, 0x7a4a28], ...PATTES(0.7, 0.22, 0.95, 0.16, 0x4a2c18).map(([g, x, y, z, c]) => [g, x + dx, y, z, c])];
-const FEMME = (jupe, haut = 0xe9e2d0) => [[boite(0.7, 0.9, 0.7), 0, 0.45, 0, jupe], [boite(0.5, 0.6, 0.6), 0, 1.2, 0, haut], [sphere(0.28, 1), 0.02, 1.75, 0, 0xf0c9a0], [boite(0.4, 0.16, 0.45), 0, 2.02, 0, 0xf6f2ea]];
-const ENFANT = c => PAYSAN(c).slice(0, 4);
-const CHEVAL = robe => [[boite(1.6, 0.6, 0.5), 0, 1.15, 0, robe], [boite(0.4, 0.75, 0.32), 0.78, 1.6, 0, robe], [boite(0.6, 0.3, 0.28), 1.05, 1.95, 0, robe], [boite(0.5, 0.12, 0.1), 0.62, 1.7, 0, 0x2a1d14], [boite(0.5, 0.12, 0.12).rotateZ(-0.9), -0.95, 1.05, 0, 0x2a1d14], ...PATTES(0.6, 0.18, 0.85, 0.14, robe)];
-const decale = (m, dx, dy = 0) => m.map(([g, x, y, z, c]) => [g.clone(), x + dx, y + dy, z, c]);
-const MODELES = {
-  char: [[boite(1.7, 0.3, 1), -0.4, 0.75, 0, 0x9a6a3a], [boite(1.7, 0.35, 0.1), -0.4, 1.05, 0.45, 0x7a4f2a], [boite(1.7, 0.35, 0.1), -0.4, 1.05, -0.45, 0x7a4f2a], roue(-0.4, 0.55, 0.45), roue(-0.4, -0.55, 0.45), [boite(1.1, 0.55, 0.4), 1.2, 1.05, 0, 0x6b4226], [boite(0.45, 0.4, 0.3), 1.85, 1.45, 0, 0x6b4226], [boite(0.12, 0.75, 0.12), 0.8, 0.4, 0, 0x4a2e1a], [boite(0.12, 0.75, 0.12), 1.6, 0.4, 0, 0x4a2e1a], [boite(0.7, 0.35, 0.8), -0.5, 1.15, 0, 0xe3c75b]],
-  vache: [[boite(1.6, 0.8, 0.7), 0, 0.9, 0, 0xf6f2ea], [boite(0.7, 0.5, 0.72), -0.2, 1.0, 0, 0x2f2c2a], [boite(0.6, 0.55, 0.5), 0.95, 1.15, 0, 0xf6f2ea], [boite(0.2, 0.5, 0.2), -0.55, 0.3, 0.2, 0xe8e2d6], [boite(0.2, 0.5, 0.2), 0.5, 0.3, -0.2, 0xe8e2d6], [boite(0.2, 0.5, 0.2), -0.55, 0.3, -0.2, 0xe8e2d6], [boite(0.2, 0.5, 0.2), 0.5, 0.3, 0.2, 0xe8e2d6]],
-  biche: BICHE,
-  cerf: [...BICHE, ...[0.13, -0.13].flatMap(z => [[boite(0.07, 0.55, 0.07), 0.66, 2.2, z, 0x5a4630], [boite(0.32, 0.07, 0.07), 0.55, 2.35, z * 1.6, 0x5a4630], [boite(0.07, 0.25, 0.07), 0.45, 2.45, z * 2, 0x5a4630]])],
-  sanglier: [[boite(1.3, 0.7, 0.62), 0, 0.75, 0, 0x4a3a30], [boite(1, 0.14, 0.22), 0, 1.15, 0, 0x2e241e], [boite(0.5, 0.46, 0.46), 0.82, 0.68, 0, 0x3e3029], [boite(0.2, 0.22, 0.26), 1.14, 0.58, 0, 0x8a6a5a], [boite(0.06, 0.16, 0.05), 1.1, 0.52, 0.15, 0xf4f1ea], [boite(0.06, 0.16, 0.05), 1.1, 0.52, -0.15, 0xf4f1ea], ...PATTES(0.42, 0.18, 0.42, 0.15, 0x2e241e)],
-  renard: [[boite(1, 0.38, 0.32), 0, 0.66, 0, 0xd9622b], [boite(0.8, 0.1, 0.28), 0, 0.48, 0, 0xf4f1ea], [boite(0.38, 0.32, 0.3), 0.6, 0.82, 0, 0xd9622b], [boite(0.2, 0.13, 0.15), 0.85, 0.74, 0, 0xf4f1ea], [boite(0.08, 0.2, 0.08), 0.62, 1.06, 0.09, 0x2a1d14], [boite(0.08, 0.2, 0.08), 0.62, 1.06, -0.09, 0x2a1d14], [boite(0.7, 0.22, 0.22), -0.8, 0.76, 0, 0xd9622b], [boite(0.2, 0.22, 0.22), -1.22, 0.8, 0, 0xf4f1ea], ...PATTES(0.32, 0.1, 0.46, 0.08, 0x2a1d14)],
-  loco: [[cyl(0.5, 0.5, 2.2, 12).rotateZ(Math.PI / 2), 0.4, 1.25, 0, 0x2b2b30], [boite(0.15, 1.02, 1.02), -0.2, 1.25, 0, 0xb8322a], [boite(0.15, 1.02, 1.02), 1, 1.25, 0, 0xb8322a], [boite(1, 1.4, 1.15), -1.15, 1.4, 0, 0x8a2a24], [boite(1.3, 0.15, 1.35), -1.15, 2.15, 0, 0x2b2b30], [boite(0.5, 0.45, 0.08), -1.15, 1.6, 0.58, 0xf2d27a],
-    [cyl(0.32, 0.18, 0.4, 8), 1.1, 2.15, 0, 0x2b2b30], [cyl(0.16, 0.16, 0.5, 8), 1.1, 1.8, 0, 0x2b2b30], [boite(0.4, 0.3, 0.4), 0.2, 1.85, 0, 0xc9a24a], [boite(3.4, 0.3, 1), -0.1, 0.55, 0, 0x3a3a40], [cone(0.45, 0.6, 4).rotateZ(-Math.PI / 2), 1.75, 0.5, 0, 0xb8322a],
-    roue(-1.1, 0.55, 0.42), roue(-1.1, -0.55, 0.42), roue(0.1, 0.55, 0.42), roue(0.1, -0.55, 0.42), roue(1, 0.55, 0.3), roue(1, -0.55, 0.3)],
-  wagon: [[boite(2.2, 0.8, 1.1), 0, 0.95, 0, 0x6b4a2a], [boite(2, 0.3, 0.95), 0, 1.4, 0, 0x2b2b2b], [boite(2.4, 0.25, 1), 0, 0.5, 0, 0x3a3a40], roue(-0.7, 0.55, 0.35), roue(-0.7, -0.55, 0.35), roue(0.7, 0.55, 0.35), roue(0.7, -0.55, 0.35)],
-  paysan: PAYSAN(0xe9e2d0),
-  faucheur: [...PAYSAN(0xd9cfb0), [boite(1.8, 0.08, 0.08).rotateZ(-0.6), 0.55, 1.3, 0.35, 0x8b5a2b], [boite(0.08, 0.05, 1.1), 1.25, 0.8, 0.85, 0xd9d9d9]],
-  semeur: [...PAYSAN(0xc9d4e0), [boite(0.32, 0.45, 0.4), 0.3, 1.2, 0.4, 0xc9b27a]],
-  vendangeur: [...PAYSAN(0xe0d0c0), [cyl(0.36, 0.26, 0.8, 8), -0.45, 1.55, 0, 0x8a6a4a], [sphere(0.22, 0), -0.45, 2, 0, 0x6a2a5a]],
-  charrue: [...ATTELAGE(1.6), [boite(1.6, 0.12, 0.12), 0.1, 0.75, 0, 0x8b5a2b], [boite(0.2, 0.55, 0.5), -0.6, 0.35, 0, 0x6b6f75], [boite(0.9, 0.08, 0.08).rotateZ(0.5), -1, 1, 0.25, 0x8b5a2b], [boite(0.9, 0.08, 0.08).rotateZ(0.5), -1, 1, -0.25, 0x8b5a2b], ...decale(PAYSAN(0xd9cfb0), -1.7)],
-  poule: [[boite(0.5, 0.4, 0.35), 0, 0.4, 0, 0xf4f1ea], [boite(0.22, 0.25, 0.2), 0.3, 0.7, 0, 0xf4f1ea], [boite(0.1, 0.12, 0.06), 0.32, 0.88, 0, 0xd9322a], [boite(0.1, 0.05, 0.06), 0.45, 0.68, 0, 0xf2b33d], [boite(0.06, 0.25, 0.06), 0, 0.12, 0.08, 0xf2b33d], [boite(0.06, 0.25, 0.06), 0, 0.12, -0.08, 0xf2b33d], [boite(0.15, 0.2, 0.25), -0.3, 0.6, 0, 0xe8e2d6]],
-  mouton: [[boite(1.1, 0.65, 0.7), 0, 0.75, 0, 0xf4f2ea], [boite(0.35, 0.35, 0.35), 0.65, 0.85, 0, 0x2b2b2b], ...PATTES(0.35, 0.2, 0.45, 0.12, 0x2b2b2b)],
-  corbeau: [[boite(0.6, 0.25, 0.25), 0, 0.25, 0, 0x1f1f24], [boite(0.2, 0.2, 0.2), 0.35, 0.38, 0, 0x1f1f24], [boite(0.15, 0.05, 0.06), 0.5, 0.35, 0, 0x4a4a4a], [boite(0.3, 0.05, 0.2), -0.4, 0.3, 0, 0x1f1f24]],
-  bateau: [[boite(3.2, 0.7, 1.2), 0, 0.35, 0, 0x8a5a34], [boite(0.15, 3.2, 0.15), 0, 2, 0, 0x5b3a1e], [cone(1.2, 3.2, 3).scale(0.25, 1, 1), 0.2, 2.3, 0, 0xf6f2ea]],
-  oiseau: [[boite(1.5, 0.32, 0.38), 0, 0, 0, 0xf4f1ea], [boite(0.42, 0.3, 0.3), 0.9, 0.08, 0, 0xf4f1ea], [boite(0.25, 0.08, 0.1), 1.2, 0.04, 0, 0xf2b33d], [boite(0.5, 0.08, 0.5), -0.95, 0.04, 0, 0xd9d6cf], [boite(0.75, 0.07, 2.2), 0.05, 0, 0, 0xd9d6cf]],
-  lavandiere: FEMME(0x4a6a9a), cliente: FEMME(0x8a4a7a, 0xf2e6c8), cliente2: FEMME(0x5a7a4a), danseuse: FEMME(0xd9322a, 0xf6f2ea), danseuse2: FEMME(0xe0a020, 0xf6f2ea),
-  marchand: [...PAYSAN(0xc0504a), [boite(0.12, 0.9, 0.6), 0.27, 1.1, 0, 0xf6f2ea]], client: PAYSAN(0x6a8aa4), danseur: PAYSAN(0x3a6aa8),
-  musicien: [...PAYSAN(0x7a3a6a), [boite(0.5, 0.15, 0.2), 0.3, 1.8, 0.25, 0x8b5a2b], [boite(0.04, 0.04, 0.7), 0.35, 1.9, -0.1, 0xe9e2d0]],
-  enfant0: ENFANT(0xd9533a), enfant1: ENFANT(0x3a8ad9), enfant2: ENFANT(0xe0c040),
-  forgeron: [...PAYSAN(0x4a3a30).slice(0, 4), [boite(0.12, 0.85, 0.62), 0.27, 1.1, 0, 0x3a2a20], [boite(0.08, 0.7, 0.08), 0.45, 2, 0.25, 0x5b3a1e], [boite(0.3, 0.2, 0.2), 0.45, 2.4, 0.25, 0x3a3a3a]],
-  bucheron: [...PAYSAN(0x8a3a2a), [boite(0.08, 1.3, 0.08).rotateZ(-0.5), 0.6, 1.6, 0.28, 0x5b3a1e], [boite(0.08, 0.3, 0.32), 0.95, 2.1, 0.28, 0xb8b8b8]],
-  sapin: [[cyl(0.3, 0.4, 1.4, 5), 0, 0.7, 0, 0x7a5233], [cone(1.9, 3, 6), 0, 2.6, 0, 0x3e7f34], [cone(1.4, 2.4, 6), 0, 4, 0, 0x4c9440]],
-  barque: [[boite(3, 0.5, 1.1), 0, 0.25, 0, 0x8a5a34], [boite(3.1, 0.12, 1.2), 0, 0.55, 0, 0x6b4426], ...decale(PAYSAN(0x4a6a8a), -0.6, 0.3), [boite(0.05, 0.05, 1.8).rotateX(0.3), 0.6, 1.4, 0, 0x5b3a1e], [boite(1, 0.02, 1), 1.5, 0.15, 0.4, 0xd9d2bc]],
-  meunier: [...PAYSAN(0xf0ebe0), [boite(0.6, 0.5, 0.55), 0, 2.75, 0, 0xe9e2d0]],
-  cavalier: [...CHEVAL(0x7a4a2a), [boite(0.5, 0.75, 0.62), -0.1, 1.9, 0, 0x3a4a6a], [boite(0.22, 0.55, 0.14), 0, 1.35, 0.32, 0x2e2a26], [boite(0.22, 0.55, 0.14), 0, 1.35, -0.32, 0x2e2a26], [sphere(0.26, 1), -0.08, 2.5, 0, 0xf0c9a0], [cyl(0.42, 0.42, 0.07, 10), -0.08, 2.74, 0, 0x2a2622], [cyl(0.2, 0.24, 0.24, 8), -0.08, 2.86, 0, 0x2a2622]],
-  voyageur: [...PAYSAN(0x8a6a4a), [boite(0.38, 0.45, 0.4), -0.34, 1.55, 0, 0x7a5a3a], [boite(0.07, 2.2, 0.07), 0.38, 1.1, 0.3, 0x5b3a1e]],
-  berger: [...PAYSAN(0x6a5a40), [boite(0.07, 2.6, 0.07), 0.38, 1.3, 0.3, 0x5b3a1e], [boite(0.3, 0.07, 0.07), 0.48, 2.6, 0.3, 0x5b3a1e]],
-  chien: [[boite(0.8, 0.32, 0.28), 0, 0.5, 0, 0x6b4a2a], [boite(0.3, 0.28, 0.26), 0.5, 0.68, 0, 0x6b4a2a], [boite(0.14, 0.1, 0.14), 0.7, 0.62, 0, 0x2a1d14], [boite(0.32, 0.08, 0.08).rotateZ(0.6), -0.5, 0.66, 0, 0x6b4a2a], ...PATTES(0.28, 0.1, 0.35, 0.08, 0x4a3220)],
-  wagonnet: [[boite(1.2, 0.6, 0.8), 0, 0.55, 0, 0x5a4632], [boite(1.1, 0.25, 0.7), 0, 0.95, 0, 0x6a5a4a], roue(-0.4, 0.35, 0.22), roue(-0.4, -0.35, 0.22), roue(0.4, 0.35, 0.22), roue(0.4, -0.35, 0.22), ...decale(PAYSAN(0x5a5a6a), -1.3)],
-  allumeur: [...PAYSAN(0x3a3a4a), [boite(0.06, 2.2, 0.06), 0.35, 2, 0.2, 0x5b3a1e], [boite(0.14, 0.14, 0.14), 0.35, 3.1, 0.2, 0xffd36a]],
-  pigeon: [[boite(0.6, 0.25, 0.25), 0, 0, 0, 0x9aa0a8], [boite(0.2, 0.2, 0.2), 0.35, 0.1, 0, 0x7a8088], [boite(0.3, 0.05, 1.2), 0, 0.05, 0, 0x8a9098]],
-  patineur: [...PAYSAN(0x7a3a3a), [boite(0.55, 0.12, 0.8), 0, 1.75, 0, 0xd9533a]],
-  ...Object.fromEntries([0xffd34d, 0xff8ad8, 0x9fd0ff, 0xffffff].map((c, i) => [`papillon${i}`, [[boite(0.12, 0.08, 0.12), 0, 0, 0, 0x3a2a20], [boite(0.5, 0.04, 0.45), 0, 0, 0.27, c], [boite(0.5, 0.04, 0.45), 0, 0, -0.27, c]]])),
-};
+const MODELES = {}; // (les acteurs sont ceux du moteur : MODELES_VIE, ajoutés plus bas)
 
 // ------------------------------------------------------------------ acteurs : un InstancedMesh (pièces + contours) par modèle
 // Un acteur est un simple Object3D hors de la scène ; à chaque image, sa matrice est recopiée dans l'InstancedMesh de son modèle.
@@ -110,8 +108,8 @@ export function troupe(modeles, plafond = Infinity, ombres = true) {
       let p = POOLS.get(nom);
       if (!p) {
         const L = lot();
-        for (const [g, x, y, z, c] of modeles[nom]) put(L, g, c, x, y, z, 0, 0.09);
-        p = { g: fusion(L.g), o: L.o.length ? fusion(L.o) : null, list: [], mi: null, mo: null };
+        for (const [g, x, y, z, c] of modeles[nom]) c === undefined ? L.g.push(g) : put(L, g, c, x, y, z, 0, 0.09); // (sans couleur : une géométrie du moteur, déjà colorée par sommet)
+        p = { g: fusion(L.g), list: [], mi: null };
         POOLS.set(nom, p);
       }
       const o = new THREE.Object3D(); o.scale.setScalar(s); p.list.push(o);
@@ -123,13 +121,11 @@ export function troupe(modeles, plafond = Infinity, ombres = true) {
       for (const p of POOLS.values()) {
         const n = p.list.length;
         if (p.mi && p.mi.instanceMatrix.count >= n) continue;
-        for (const m of [p.mi, p.mo]) if (m) { scene.remove(m); m.dispose(); }
-        p.mi = p.mo = null;
+        if (p.mi) { scene.remove(p.mi); p.mi.dispose(); p.mi = null; }
         if (!n) continue;
         const cap = Math.ceil(n * 1.3) + 4;
         p.mi = new THREE.InstancedMesh(p.g, MAT, cap); p.mi.castShadow = ombres; p.mi.receiveShadow = true;
-        if (p.o) p.mo = new THREE.InstancedMesh(p.o, CONT, cap);
-        for (const m of [p.mi, p.mo]) if (m) { m.count = 0; m.frustumCulled = false; scene.add(m); }
+        p.mi.count = 0; p.mi.frustumCulled = false; scene.add(p.mi);
       }
     },
     dessiner() {
@@ -138,15 +134,15 @@ export function troupe(modeles, plafond = Infinity, ombres = true) {
       for (const p of POOLS.values()) {
         if (!p.mi) continue;
         let n = 0;
-        if (vie) for (const o of p.list) if (o.visible && tot < plafond) { o.updateMatrix(); p.mi.setMatrixAt(n, o.matrix); if (p.mo) p.mo.setMatrixAt(n, o.matrix); n++; tot++; }
+        if (vie) for (const o of p.list) if (o.visible && tot < plafond) { o.updateMatrix(); p.mi.setMatrixAt(n, o.matrix); n++; tot++; }
         p.mi.count = n; p.mi.instanceMatrix.needsUpdate = true; p.mi.visible = n > 0;
-        if (p.mo) { p.mo.count = n; p.mo.instanceMatrix.needsUpdate = true; p.mo.visible = n > 0; }
       }
       t.nb = tot;
     },
   };
   return t;
 }
+Object.assign(MODELES, MODELES_VIE); // les gens, les bêtes, les attelages et les barques du moteur, sous les mêmes noms
 const TROUPE = troupe(MODELES);
 const acteur = TROUPE.acteur, installerPools = TROUPE.installer, dessinerActeurs = TROUPE.dessiner;
 /** Les bâtiments (id) dont quartiers.js anime la vie fine : la vie plus légère de la carte s'y efface. */
@@ -162,23 +158,16 @@ const capB = (R, dx, dz) => R.th - Math.atan2(dz, dx); // cap d'un modèle (face
 function groupeBat(L, R, parent) { const g = fige(L, parent); g.scale.setScalar(ECH_BAT); g.position.set(R.x, R.y, R.z); g.rotation.y = R.th; return g; }
 
 // ------------------------------------------------------------------ particules et points lumineux
-const ETINC = new THREE.InstancedMesh(new THREE.BoxGeometry(0.008, 0.008, 0.008), new THREE.MeshBasicMaterial({ color: 0xffb43a }), 160);
-ETINC.count = 0; ETINC.frustumCulled = false; scene.add(ETINC);
-const etincelles = [];
-const FEUILLES = new THREE.InstancedMesh(new THREE.BoxGeometry(0.022, 0.004, 0.016), toon(0xffffff), 200);
-FEUILLES.count = 0; FEUILLES.frustumCulled = false; FEUILLES.setColorAt(0, _c); scene.add(FEUILLES);
-const feuilles = Array.from({ length: 200 }, (_, i) => ({ age: 4 + i * 0.02, ph: 0, x: 0, z: 0, y: 0, col: i % 4 }));
-const COUL_FEUILLES = [0xd9822b, 0xc9a13a, 0xb5562a, 0xe0b040].map(c => new THREE.Color(c));
-function points(n, taille, couleur) {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setDrawRange(0, 0);
-  const o = new THREE.Points(g, new THREE.PointsMaterial({ map: tache, size: taille, vertexColors: !couleur, color: couleur || 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-  o.frustumCulled = false; scene.add(o); return o;
-}
-const FENETRES = points(4000, 0.32), LUCIOLES = points(300, 0.07, 0xdfff7a), LUEURS = points(400, 0.3);
-let lucioles = [], lampes = [];
+// étincelles de la forge : les braises du moteur, à la taille de l'enclume
+const ETINCELLE = { sys: 1, life: [0.5, 0.8], size: [0.03, 0.012], rise: 0.5, spread: 0.5, alpha: 2, col: 3, gravity: 1.6, heat: true, drift: 0.3 };
+// feuilles mortes : les feuilles du moteur (leaf), aux teintes de l'automne, qui tombent sans tempête
+const FEUILLES = [0xd9822b, 0xc9a13a, 0xb5562a, 0xe0b040].map(c => ({ sys: 0, life: [3.2, 4.2], size: [0.045, 0.035], rise: -0.08, spread: 0.1, alpha: 1.5, col: teinteParticule(c), gravity: 0.02, drift: 0.3 }));
+let feuillesDues = 0;
+// lanternes de la ville industrielle, feux des bivouacs
+const LUEURS = lueurs(400, 0.12), C_LANTERNE = new THREE.Color(1, 0.85, 0.5);
+let lampes = [];
 let BLE = null, bles = [];
-const BLE_GEO = new THREE.ConeGeometry(0.012, 0.06, 4).translate(0, 0.03, 0), BLE_MAT = toon(0xffffff);
+const BLE_GEO = epiVie(), BLE_MAT = toon(0xffffff);
 
 // ------------------------------------------------------------------ chemins
 /** Lisse un tracé (Chaikin) ; renvoie la position et le cap à une distance donnée. */
@@ -200,20 +189,6 @@ function plusCourt(de, vers, cout) {
   }
   return null;
 }
-/** Un ruban plat le long d'un tracé, à la hauteur ys + dy. */
-function ruban(pts, ys, larg, dy) {
-  const pos = [], perp = i => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1; return [-dz / l, dx / l]; };
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [ax, az] = pts[i], [bx, bz] = pts[i + 1], pa = perp(i), pb = perp(i + 1), ya = ys[i] + dy, yb = ys[i + 1] + dy;
-    pos.push(ax + pa[0] * larg, ya, az + pa[1] * larg, bx + pb[0] * larg, yb, bz + pb[1] * larg, ax - pa[0] * larg, ya, az - pa[1] * larg,
-      ax - pa[0] * larg, ya, az - pa[1] * larg, bx + pb[0] * larg, yb, bz + pb[1] * larg, bx - pb[0] * larg, yb, bz - pb[1] * larg);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-  return g;
-}
-
 // ------------------------------------------------------------------ parcelles des champs (repli si plateau.js ne les donne pas encore)
 // shortcut: repli sur la formule de la maquette pour les plaines fertiles ; disparaît dès que plateau.js exporte parcelles().
 function parcellesRepli(i, C, bati, foret) {
@@ -225,9 +200,9 @@ function parcellesRepli(i, C, bati, foret) {
 
 // ------------------------------------------------------------------ fêtes, arc-en-ciel : ce qui dépend du mois précédent
 /** Une corde à linge entre deux piquets ; les draps se soulèvent sous le vent. */
-const DRAPS = [0xf6f2ea, 0x9fc4e8, 0xf2d6d6, 0xf6f2ea, 0xe8d38a].map(c => toon(c, { side: THREE.DoubleSide })), DRAP = new THREE.PlaneGeometry(0.045, 0.05).translate(0, -0.025, 0);
+const DRAPS = [0xf6f2ea, 0x9fc4e8, 0xf2d6d6, 0xf6f2ea, 0xe8d38a].map(c => toon(c, { side: THREE.DoubleSide })), DRAP = drapVie();
 function cordeLinge(x, y, z, cap, quand) {
-  const L = lot(); for (const o of [-0.13, 0.13]) put(L, new THREE.BoxGeometry(0.008, 0.12, 0.008), 0x8b5a2b, o, 0.06, 0, 0, 0.003); put(L, new THREE.BoxGeometry(0.26, 0.003, 0.003), 0xe9e2d0, 0, 0.115, 0, 0, 0);
+  const L = lot(); L.g.push(cordeVie());
   const linge = fige(L, VIE); linge.position.set(x, y, z); linge.rotation.y = cap;
   const draps = [0, 1, 2, 3].map(j => { const m = new THREE.Mesh(DRAP, DRAPS[(j + Math.round(x * 7)) % DRAPS.length]); m.position.set(-0.09 + j * 0.06, 0.113, 0); linge.add(m); return m; });
   ajoute(linge, t => draps.forEach((m, j) => { m.rotation.x = Math.sin(t * (2 + climat.vent * 3) + j) * (0.15 + climat.vent * 0.5); }), quand);
@@ -282,7 +257,7 @@ function reconstruire(etat, C, fetes, train) {
   TROUPE.vider();
   ACT = [];
   while (VIE.children.length) jeter(VIE.children[0]);
-  bles = []; lucioles = []; if (BLE) BLE.userData.sig = -1; lampes = []; RAIL = null;
+  bles = []; if (BLE) BLE.userData.sig = -1; lampes = []; RAIL = null;
   if (!C) { installerPools(); return; }
   const N = C.l * C.h, A = (nom, s) => acteur(nom, s);
   const bats = etat.batiments.filter(b => b.reste === 0 && !MONDE.estArrete?.(b)); // un bâtiment arrêté (faubourg assiégé, pillé, saboté) ne vit plus
@@ -413,10 +388,10 @@ function reconstruire(etat, C, fetes, train) {
     ajoute(A('bateau', 0.05), (t, dt, o) => { const an = t * v + ph; o.position.set(k.x + Math.cos(an) * r, MER - 0.01 + Math.sin(t * 1.3 + ph) * 0.006, k.z + Math.sin(an) * r); o.rotation.set(Math.sin(t * 1.1 + ph) * 0.05 * (1 + climat.vent), -an, 0); });
   });
   for (const b of bats) {
-    if (b.cle !== 'pecheur' && b.cle !== 'port') continue;
+    if (b.cle !== 'pecheur' && b.cle !== 'port' && b.cle !== 'q_port') continue;
     const e = voisins(b.case).find(n => n >= 0 && !P.TERRE(C.terrain[n])); if (e == null) continue;
-    const k = posCase(b.case), q = posCase(e), f = b.cle === 'port' ? 0.75 : 0.62, x = k.x + (q.x - k.x) * f, z = k.z + (q.z - k.z) * f, cap = -Math.atan2(q.z - k.z, q.x - k.x) + Math.PI / 2, ph = hache(b.id, 4) * 6;
-    ajoute(A(b.cle === 'port' ? 'bateau' : 'barque', b.cle === 'port' ? 0.05 : 0.035), (t, dt, o) => {
+    const k = posCase(b.case), q = posCase(e), f = b.cle !== 'pecheur' ? 0.75 : 0.62, x = k.x + (q.x - k.x) * f, z = k.z + (q.z - k.z) * f, cap = -Math.atan2(q.z - k.z, q.x - k.x) + Math.PI / 2, ph = hache(b.id, 4) * 6;
+    ajoute(A(b.cle !== 'pecheur' ? 'bateau' : 'barque', b.cle !== 'pecheur' ? 0.05 : 0.035), (t, dt, o) => {
       o.position.set(x + Math.sin(t * 0.2 + ph) * 0.04, MER - 0.01 + Math.sin(t * 1.3) * 0.006, z + Math.cos(t * 0.17 + ph) * 0.04); o.rotation.set(Math.sin(t * 1.1) * 0.05 * (1 + climat.vent), cap + Math.sin(t * 0.1 + ph) * 0.3, 0);
     }, () => JOUR() && !PLUIE() && climat.genre !== 'tempete' && climat.genre !== 'orage' && climat.gel < 0.5);  // le bétail rentre aussi sous la pluie
   }
@@ -508,8 +483,7 @@ function reconstruire(etat, C, fetes, train) {
           decorBat(R, L => {
             const cs = [0xd9322a, 0xf2d040, 0x3a6ad9, 0xf6f2ea, 0x3fa04a];
             for (const [ax, az, bx, bz] of [[-5, -3, 4, 4], [-6, 0.5, 5.5, -0.5], [-1.5, -5.6, -0.5, 5.5]]) {
-              const n = Math.round(Math.hypot(bx - ax, bz - az) / 0.6);
-              for (let i = 0; i <= n; i++) { const f = i / n, y = 5.6 - Math.sin(f * Math.PI) * 1.1; put(L, cone(0.22, 0.4, 3), cs[i % cs.length], ax + (bx - ax) * f, y - 0.2, az + (bz - az) * f, 0, 0); }
+              guirlandeVie(L, ax, az, bx, bz, cs);
             }
           });
           ['danseuse', 'danseur', 'danseuse2', 'danseur', 'danseuse', 'danseur'].forEach((nom, i) => ronde(nom, ECH, -2.3, 2.9, 1, 0.7, i * Math.PI / 3, { tourne: true }, () => !PLUIE()));
@@ -518,8 +492,8 @@ function reconstruire(etat, C, fetes, train) {
         break;
       }
       case 'eglise': { // la cloche sonne dans son clocheton, les pigeons s'envolent du clocher
-        decorBat(R, L => { for (const x of [-0.5, 0.5]) put(L, boite(0.15, 1.2, 0.15), 0xefe3c6, x, 6.4, 3.5, 0, 0.1); put(L, cone(0.8, 0.6, 4), 0x5d6f80, 0, 7.3, 3.5, Math.PI / 4, 0.1); });
-        const Lc = lot(); put(Lc, new THREE.ConeGeometry(0.32, 0.5, 10).translate(0, -0.45, 0), 0xb08d57, 0, 0, 0, 0, 0.06); put(Lc, sphere(0.12, 0), 0x6a5030, 0, -0.75, 0, 0, 0);
+        decorBat(R, clochetonVie);
+        const Lc = lot(); clocheVie(Lc);
         const cloche = fige(Lc, VIE), p = posB(R, 0, 3.5), ph = hache(b.id, 5) * 22; cloche.scale.setScalar(ECH_BAT); cloche.position.set(p.x, R.y + 7 * ECH_BAT, p.z); cloche.rotation.order = 'YXZ'; cloche.rotation.y = R.th;
         ajoute(cloche, t => { const cy = (t + ph) % 22; cloche.rotation.x = cy < 6 ? Math.sin(cy * 3) * 0.6 * (1 - cy / 6) : 0; });
         const cl = posB(R, 0, -2.4);
@@ -533,7 +507,7 @@ function reconstruire(etat, C, fetes, train) {
         const p = posB(R, 1.5, 2.2), q = posB(R, 2.4, 2.2), cap = capB(R, 1, 0); let avant = 0;
         ajoute(A('forgeron'), (t, dt, o) => {
           const s = Math.sin(t * 6); o.position.set(p.x, yb, p.z); o.rotation.set(0, cap, -Math.max(0, s) * 0.45);
-          if (avant > 0 && s <= 0) for (let n = 0; n < 8 && etincelles.length < 160; n++) etincelles.push({ x: q.x, y: yb + 0.1, z: q.z, vx: (Math.random() - 0.5) * 0.5, vy: 0.3 + Math.random() * 0.4, vz: (Math.random() - 0.5) * 0.5, vie: 0.5 + Math.random() * 0.3 });
+          if (avant > 0 && s <= 0) for (let n = 0; n < 8; n++) particule(ETINCELLE, q.x, yb + 0.1, q.z);
           avant = s;
         }, JOUR);
         break;
@@ -621,23 +595,18 @@ function reconstruire(etat, C, fetes, train) {
 
   // ---- fleurs et papillons au printemps, bonshommes de neige l'hiver
   const FLEURS = lot(), NEIGE = lot();
-  pres.slice(0, 40).forEach(i => { const k = posCase(i), y = P.dessus(i); for (let n = 0; n < 9; n++) { const a = hache(i, n, 61) * 6.28, l = Math.sqrt(hache(i, n, 62)) * 0.6; put(FLEURS, sphere(0.014, 0), [0xff7ab8, 0xffd34d, 0xffffff, 0xb57bff][n % 4], k.x + Math.cos(a) * l, y + 0.012, k.z + Math.sin(a) * l, 0, 0); } });
+  pres.slice(0, 40).forEach(i => { const k = posCase(i), y = P.dessus(i); for (let n = 0; n < 9; n++) { const a = hache(i, n, 61) * 6.28, l = Math.sqrt(hache(i, n, 62)) * 0.6; fleurVie(FLEURS, [0xff7ab8, 0xffd34d, 0xffffff, 0xb57bff][n % 4], k.x + Math.cos(a) * l, y + 0.014, k.z + Math.sin(a) * l); } });
   pres.slice(0, 12).forEach((i, n) => { const k = posCase(i), y = P.dessus(i); [0, 1].forEach(j => { const ph = n * 1.3 + j * 2.7; ajoute(A(`papillon${(n + j) % 4}`, 0.03), (t, dt, o) => { const u = t * 0.5 + ph; o.position.set(k.x + Math.sin(u) * 0.3 + Math.sin(u * 2.3) * 0.05, y + 0.06 + Math.sin(u * 3.1) * 0.03, k.z + Math.cos(u * 0.8) * 0.25); o.rotation.y = -u; o.scale.set(0.03, 0.03, 0.03 * (0.2 + Math.abs(Math.sin(t * 16 + ph * 5)))); }, () => (climat.saison === 1 || climat.saison === 2) && dehors()); }); });
   for (const v of etat.villes.slice(0, 16)) {
     const i = voisins(v.case).find(n => terre(n) && !bati.has(n) && !foret[n] && C.terrain[n] <= 5); if (i == null) continue;
     const k = posCase(i), x = k.x + 0.2, z = k.z - 0.15, y = P.dessus(i);
-    put(NEIGE, sphere(0.036, 1), 0xf6f8fb, x, y + 0.018, z, 0, 0.003); put(NEIGE, sphere(0.026, 1), 0xf6f8fb, x, y + 0.046, z, 0, 0.003); put(NEIGE, sphere(0.018, 1), 0xf6f8fb, x, y + 0.068, z, 0, 0.003);
-    put(NEIGE, new THREE.CylinderGeometry(0.012, 0.014, 0.02, 8), 0x1f1f1f, x, y + 0.088, z, 0, 0.002); put(NEIGE, new THREE.ConeGeometry(0.004, 0.016, 5).rotateZ(-Math.PI / 2), 0xf08a30, x + 0.012, y + 0.07, z, 0, 0);
+    bonhommeVie(NEIGE, x, y, z);
   }
   if (FLEURS.g.length) { const g = fige(FLEURS, VIE); ajoute(g, null, () => climat.saison === 1); }
   if (NEIGE.g.length) { const g = fige(NEIGE, VIE); ajoute(g, null, () => climat.saison === 0); }
 
-  // ---- lucioles (forêts et prés habités), feuilles mortes (forêts proches du regard)
+  // ---- feuilles mortes (forêts proches du regard) ; les lucioles sont celles du moteur (Ambient.js)
   forets = [...Array(N).keys()].filter(i => foret[i] && terre(i));
-  ordre([...forets.filter(i => proprio[i] >= 0), ...pres], 81).slice(0, 80).forEach((i, n) => { const k = posCase(i), y = P.dessus(i); for (let j = 0; j < 3; j++) lucioles.push({ x: k.x + (hache(n, j, 81) - 0.5) * 1.2, z: k.z + (hache(n, j, 82) - 0.5) * 1.2, y: y + 0.05 + hache(n, j, 83) * 0.2, ph: n * 3 + j }); });
-
-  // ---- fenêtres allumées la nuit
-  batsVie = bats; remplirFenetres();
 
   // ---- le train : de la gare à l'usine la plus proche, quand le joueur a le chemin de fer
   const gare = bats.find(b => b.proprio === 0 && b.cle === 'gare'), usines = new Set(bats.filter(b => b.proprio === 0 && USINES.includes(b.cle)).map(b => b.case));
@@ -647,20 +616,10 @@ function reconstruire(etat, C, fetes, train) {
   }
   installerPools();
 }
-let forets = [], horlogeT = 0, batsVie = [];
-/** Les fenêtres allumées des bâtiments (points posés au hasard), sauf ceux dont quartiers.js allume les vraies vitres une à une. */
-export function remplirFenetres() {
-  const fp = FENETRES.geometry.attributes.position, fc = FENETRES.geometry.attributes.color; let nf = 0;
-  for (const b of batsVie) {
-    if (PROCHES.has(b.id)) continue;
-    const k = posCase(b.case), y = P.dessus(b.case), nb = b.cle === 'hotel' ? 9 : ['maison', 'maison_pierre', 'hotel_particulier', 'immeuble'].includes(b.cle) ? 7 : b.cle === 'cabane' ? 4 : 3;
-    for (let i = 0; i < nb && nf < fp.count; i++, nf++) {
-      fp.setXYZ(nf, k.x + (hache(b.id, i, 80) - 0.5) * 0.7, y + 0.08 + hache(b.id, i, 90) * 0.2, k.z + (hache(b.id, i, 100) - 0.5) * 0.6);
-      fc.setXYZ(nf, 1, i % 3 ? 0.74 : 0.9, i % 3 ? 0.36 : 0.65);
-    }
-  }
-  FENETRES.geometry.setDrawRange(0, nf); fp.needsUpdate = fc.needsUpdate = true;
-}
+let forets = [], horlogeT = 0;
+/** Gardé pour quartiers.js : les fenêtres des bâtiments lointains sont celles des modèles du moteur (matériau FEN, allumé la nuit),
+ *  avec leur halo au sol (LightPools, posé par plateau.js) ; il n'y a plus de points à reposer. */
+export function remplirFenetres() {}
 
 function poserVoie(ch, Rg) {
   // la voie sort de la gare par le bout de ses quais (z local = +3) le plus proche de la case suivante, et s'arrête au pied de l'usine
@@ -669,12 +628,12 @@ function poserVoie(ch, Rg) {
   const n = pts.length - 1; pts[n] = [pts[n][0] + (pts[n - 1][0] - pts[n][0]) * 0.3, pts[n][1] + (pts[n - 1][1] - pts[n][1]) * 0.3];
   RAIL = cheminLisse(pts, 3, 0.02);
   const L = lot();
-  put(L, ruban(RAIL.pts, RAIL.ys, 0.065, 0), 0x9a948a, 0, 0, 0, 0, 0); // ballast
-  for (let sd = 0.02; sd < RAIL.long; sd += 0.045) { const p = RAIL.en(sd); put(L, new THREE.BoxGeometry(0.026, 0.008, 0.13), 0x5b3a1e, p.x, p.y + 0.002, p.z, p.cap, 0); } // traverses
-  for (let i = 0; i < RAIL.pts.length - 1; i++) { // deux rails
+  for (let sd = 0.02; sd < RAIL.long; sd += 0.045) { const p = RAIL.en(sd); traverseVie(L, p.x, p.y + 0.002, p.z, p.cap); } // traverses
+  for (let i = 0; i < RAIL.pts.length - 1; i++) { // le ballast et deux rails, en tronçons courts
     const [ax, az] = RAIL.pts[i], [bx, bz] = RAIL.pts[i + 1], l = Math.hypot(bx - ax, bz - az); if (l < 1e-5) continue;
     const cp = -Math.atan2(bz - az, bx - ax), px = -(bz - az) / l, pz = (bx - ax) / l, y = (RAIL.ys[i] + RAIL.ys[i + 1]) / 2 + 0.01;
-    for (const o of [-0.032, 0.032]) put(L, new THREE.BoxGeometry(l + 0.004, 0.01, 0.008), 0x8a8f96, (ax + bx) / 2 + px * o, y, (az + bz) / 2 + pz * o, cp, 0);
+    ballastVie(L, l + 0.012, (ax + bx) / 2, y - 0.01, (az + bz) / 2, cp, i);
+    for (const o of [-0.032, 0.032]) railVie(L, l + 0.004, (ax + bx) / 2 + px * o, y, (az + bz) / 2 + pz * o, cp);
   }
   fige(L, VIE);
   // navette : la locomotive tire à l'aller et pousse au retour ; arrêts aux deux bouts
@@ -690,20 +649,17 @@ function poserVoie(ch, Rg) {
 const armees = new Map(); // id → { coul, biv, flamme, tambour, cache }
 function creerBivouac(coul) {
   const L = lot(), r = new THREE.Color(coul).getHex();
-  [[-3, -2, r], [0.2, -3.4, 0xe9e2d0], [3.2, -2, r], [-2.6, 2.2, 0xe9e2d0]].forEach(([x, z, c]) => { put(L, cone(1.5, 2, 4), c, x, 1, z, Math.PI / 4, 0.09); put(L, boite(0.5, 0.9, 0.1), 0x2a2420, x, 0.45, z + 1.03, 0, 0); });
-  for (const a of [0, 1.2, 2.4]) put(L, boite(1.4, 0.18, 0.18), 0x6b4a2a, 1.6 + Math.cos(a) * 0.1, 0.12, 1.6 + Math.sin(a) * 0.1, a, 0.06);
-  for (const a of [0, 2.1, 4.2]) put(L, boite(0.07, 2, 0.07).rotateZ(0.25), 0x5b3a1e, 4.4 + Math.cos(a) * 0.25, 0.95, 1.2 + Math.sin(a) * 0.25, a, 0); // faisceau de fusils
-  { const x = -4.6, z = 0.4; put(L, boite(0.24, 0.9, 0.3), 0xf2efe6, x, 0.45, z, 0, 0.05); put(L, boite(0.75, 1, 0.5), r, x, 1.4, z, 0, 0.07); put(L, sphere(0.28, 1), 0xf0c9a0, x, 2.1, z, 0, 0.05); put(L, boite(0.09, 2.2, 0.09), 0x5b3a1e, x + 0.42, 1.6, z, 0, 0); } // sentinelle
-  const biv = fige(L, scene); biv.matrixAutoUpdate = false;
-  const flamme = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.1, 6).translate(0, 0.55, 0), new THREE.MeshBasicMaterial({ color: 0xff9a2a })); flamme.position.set(1.6, 0.15, 1.6); biv.add(flamme);
+  // (tentes, foyer, faisceau de fusils et sentinelle : bivouacVie, ci-dessous)
+  L.g = [bivouacVie(r)]; const biv = fige(L, scene); biv.matrixAutoUpdate = false; // (le bivouac du moteur à la place des pièces ci-dessus)
+  const flamme = new THREE.Mesh(flammeVie(), LUEUR); // (la flamme luit comme les feux du moteur) flamme.position.set(1.6, 0.15, 1.6); biv.add(flamme);
   const Lt = lot();
-  for (const [g, x, y, z, c] of [[boite(0.24, 0.9, 0.3), 0, 0.45, 0.16, 0xf2efe6], [boite(0.24, 0.9, 0.3), 0, 0.45, -0.16, 0xf2efe6], [boite(0.5, 0.95, 0.75), 0, 1.35, 0, r], [sphere(0.28, 1), 0.02, 2.1, 0, 0xf0c9a0], [cone(0.55, 0.3, 3), 0, 2.4, 0, 0x1f1f1f], [cyl(0.36, 0.36, 0.45, 10).rotateX(Math.PI / 2), 0.45, 1.1, 0, 0xf2efe6], [cyl(0.38, 0.38, 0.08, 10).rotateX(Math.PI / 2), 0.45, 1.1, 0.24, 0xb8322a]]) put(Lt, g, c, x, y, z, 0, 0.09);
-  const tambour = fige(Lt, scene); tambour.scale.setScalar(ECH);
+  // (le tambour et sa caisse : tambourVie, ci-dessous)
+  Lt.g = [tambourVie(r)]; const tambour = fige(Lt, scene); tambour.scale.setScalar(ECH);
   biv.visible = tambour.visible = false;
   return { coul, biv, flamme, tambour, cache: false, fumee: 0 };
 }
 const LIGNE = Array.from({ length: 6 }, (_, i) => [-3.4 + i * 1.15 + 0.42, 2.7, 2.9]), CANONS = [[5.4, 1.2, 3.3], [7.2, 1.2, 2.7]];
-const feux = [];
+const feux = [], _mw = new THREE.Matrix4();
 function majArmees(t, dt) {
   feux.length = 0;
   const liste = MONDE.listeArmees?.() || [], vus = new Set();
@@ -715,21 +671,21 @@ function majArmees(t, dt) {
     if (!s || s.coul !== coul) { if (s) { jeter(s.biv); jeter(s.tambour); } s = creerBivouac(coul); armees.set(a.id, s); }
     const dort = climat.heure === 'nuit' && !a.enMarche;
     if (dort && g.visible) { g.visible = false; s.cache = true; } else if (!dort && s.cache) { g.visible = true; s.cache = false; }
-    g.updateWorldMatrix(true, false);
+    g.updateWorldMatrix(true, false); const G = matModules(g, _mw);
     s.biv.visible = dort;
     if (dort) {
-      s.biv.matrix.copy(g.matrixWorld); s.biv.matrixWorldNeedsUpdate = true;
+      s.biv.matrix.copy(G); s.biv.matrixWorldNeedsUpdate = true;
       s.flamme.scale.set(1 + Math.sin(t * 13 + a.id) * 0.15, 1 + Math.sin(t * 17 + a.id) * 0.25, 1 + Math.cos(t * 11) * 0.15);
-      _v.set(1.6, 1, 1.6).applyMatrix4(g.matrixWorld); feux.push(_v.x, _v.y - 0.05, _v.z);
+      _v.set(1.6, 1, 1.6).applyMatrix4(G); feux.push(_v.x, _v.y - 0.05, _v.z);
       if ((s.fumee -= dt) <= 0) { s.fumee = 1.1; bouffee(_v.x, _v.y, _v.z, 'blanche', 0.45); }
     }
     s.tambour.visible = a.enMarche && JOUR() && g.visible;
-    if (s.tambour.visible) { _v.set(-0.2, 0, 4.4).applyMatrix4(g.matrixWorld); s.tambour.position.set(_v.x, _v.y + Math.abs(Math.sin(t * 8)) * 0.006, _v.z); _v.set(0, 0, 1).transformDirection(g.matrixWorld); s.tambour.rotation.y = Math.atan2(_v.x, _v.z) - Math.PI / 2; }
+    if (s.tambour.visible) { _v.set(-0.2, 0, 4.4).applyMatrix4(G); s.tambour.position.set(_v.x, _v.y + Math.abs(Math.sin(t * 8)) * 0.006, _v.z); _v.set(0, 0, 1).transformDirection(G); s.tambour.rotation.y = Math.atan2(_v.x, _v.z) - Math.PI / 2; }
     else if (!a.enMarche && JOUR() && g.visible) {
       // exercice de temps en temps : salve de la ligne, puis des canons
       const per = 40, cy = (t + hache(a.id, 7) * per) % per, av = cy - dt;
       // poudre mouillée (climat.poudre < 1) : des coups ratent, à peine une fumerolle
-      const salve = (pts, k) => { for (const [lx, ly, lz] of pts) { _v.set(lx, ly, lz).applyMatrix4(g.matrixWorld); const rate = climat.poudre < 1 && Math.random() < 0.45; bouffee(_v.x, _v.y, _v.z, 'blanche', rate ? k * 0.25 : k); } };
+      const salve = (pts, k) => { for (const [lx, ly, lz] of pts) { _v.set(lx, ly, lz).applyMatrix4(G); const rate = climat.poudre < 1 && Math.random() < 0.45; bouffee(_v.x, _v.y, _v.z, 'blanche', rate ? k * 0.25 : k); } };
       if (av < 1 && cy >= 1) salve(LIGNE, 1.6);
       if (av < 2.5 && cy >= 2.5) salve(CANONS, 3);
     }
@@ -739,11 +695,6 @@ function majArmees(t, dt) {
 
 // ------------------------------------------------------------------ boucle
 function majParticules(t, dt) {
-  // étincelles
-  for (let i = etincelles.length - 1; i >= 0; i--) { const e = etincelles[i]; e.vie -= dt; if (e.vie <= 0) { etincelles.splice(i, 1); continue; } e.vy -= dt * 1.6; e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt; }
-  ETINC.count = etincelles.length;
-  etincelles.forEach((e, i) => ETINC.setMatrixAt(i, _m.makeTranslation(e.x, e.y, e.z)));
-  ETINC.instanceMatrix.needsUpdate = true;
   // blés qui ondulent (printemps : courts et verts ; été : hauts et dorés)
   const vb = (climat.saison === 1 || climat.saison === 2) && bles.length > 0 && !climat.famine;  // famine : les champs sont vides
   if (vb && (!BLE || BLE.instanceMatrix.count < bles.length)) { if (BLE) { scene.remove(BLE); BLE.dispose(); } BLE = new THREE.InstancedMesh(BLE_GEO, BLE_MAT, Math.ceil(bles.length * 1.3)); BLE.frustumCulled = false; BLE.castShadow = false; BLE.setColorAt(0, _c); scene.add(BLE); }
@@ -760,36 +711,23 @@ function majParticules(t, dt) {
     if (BLE.userData.sig !== bles.length * 16 + climat.saison * 4 + climat.sec) { BLE.userData.sig = bles.length * 16 + climat.saison * 4 + climat.sec; bles.forEach((b, i) => BLE.setColorAt(i, _c.setHex(C[b.ci * C.length | 0]).multiplyScalar(1.08))); BLE.instanceColor.needsUpdate = true; }
     BLE.count = bles.length; BLE.instanceMatrix.needsUpdate = true;
   }
-  // feuilles mortes à l'automne, autour du regard
-  FEUILLES.visible = climat.saison === 3 && forets.length > 0;
-  if (FEUILLES.visible) {
+  // feuilles mortes à l'automne, autour du regard : une cinquantaine par seconde, lâchées des forêts proches
+  if (climat.saison === 3 && forets.length > 0) {
     const R = Math.max(6, cam.d * 0.7);
-    feuilles.forEach((f, i) => {
-      f.age += dt;
-      if (f.age > 4) {
-        f.age = 0; f.ph = Math.random() * 6; f.y = -9;
-        for (let essai = 0; essai < 6; essai++) { const k = forets[Math.random() * forets.length | 0], p = posCase(k); if (Math.abs(p.x - cam.x) < R && Math.abs(p.z - cam.z) < R) { f.x = p.x + (Math.random() - 0.5) * 0.9; f.z = p.z + (Math.random() - 0.5) * 0.9; f.y = P.dessus(k); break; } }
+    for (feuillesDues = Math.min(8, feuillesDues + dt * 50 * Math.min(1, qualite.part)); feuillesDues >= 1; feuillesDues--) {
+      for (let essai = 0; essai < 6; essai++) {
+        const k = forets[Math.random() * forets.length | 0], p = posCase(k);
+        if (Math.abs(p.x - cam.x) < R && Math.abs(p.z - cam.z) < R) { particule(FEUILLES[Math.random() * 4 | 0], p.x + (Math.random() - 0.5) * 0.9, P.dessus(k) + 0.45, p.z + (Math.random() - 0.5) * 0.9); break; }
       }
-      const u = f.age / 4, x = f.x + Math.sin(f.age * 2 + f.ph) * 0.06 + climat.vent * u * 0.4, z = f.z + Math.cos(f.age * 1.7 + f.ph) * 0.05;
-      _q.setFromEuler(_e.set(f.age * 3 + f.ph, f.age * 2, f.age * 2.5, 'XYZ')); _m.compose(_p.set(x, f.y + 0.4 * (1 - u), z), _q, _s.set(1, 1, 1)); FEUILLES.setMatrixAt(i, _m); FEUILLES.setColorAt(i, COUL_FEUILLES[f.col]);
-    });
-    FEUILLES.count = feuilles.length; FEUILLES.instanceMatrix.needsUpdate = true; FEUILLES.instanceColor.needsUpdate = true;
-  }
-  // lucioles les soirs d'été
-  LUCIOLES.visible = climat.saison === 2 && climat.heure !== 'jour' && !PLUIE() && lucioles.length > 0;
-  if (LUCIOLES.visible) {
-    const p = LUCIOLES.geometry.attributes.position;
-    lucioles.forEach((l, i) => p.setXYZ(i, l.x + Math.sin(t * 0.7 + l.ph) * 0.08, l.y + Math.sin(t * 1.3 + l.ph * 2) * 0.03, l.z + Math.cos(t * 0.6 + l.ph) * 0.08));
-    p.needsUpdate = true; LUCIOLES.geometry.setDrawRange(0, lucioles.length); LUCIOLES.material.opacity = 0.55 + 0.45 * Math.sin(t * 3);
+    }
   }
   // lueurs : lanternes de la ville industrielle, feux des bivouacs
-  const lp = LUEURS.geometry.attributes.position, lc = LUEURS.geometry.attributes.color; let n = 0;
-  if (climat.heure !== 'jour') for (const p of lampes) { if (n >= lp.count) break; if (PROCHES.has(p[3])) continue; lp.setXYZ(n, p[0], p[1], p[2]); lc.setXYZ(n++, 1, 0.85, 0.5); }
-  for (let i = 0; i < feux.length && n < lp.count; i += 3) { const f = 0.8 + Math.sin(t * 13 + i) * 0.2; lp.setXYZ(n, feux[i], feux[i + 1], feux[i + 2]); lc.setXYZ(n++, f, 0.55 * f, 0.2 * f); }
-  LUEURS.geometry.setDrawRange(0, n); lp.needsUpdate = lc.needsUpdate = true;
-  // fenêtres : allumées au crépuscule, pleinement la nuit
-  const op = Math.min(1, climat.aube * 0.55 + climat.nuit);
-  FENETRES.visible = op > 0.03; FENETRES.material.opacity = op;
+  if (climat.heure !== 'jour') for (const p of lampes) if (!PROCHES.has(p[3])) LUEURS.mettre(_p.set(p[0], p[1], p[2]), C_LANTERNE);
+  for (let i = 0; i < feux.length; i += 3) { const f = 0.8 + Math.sin(t * 13 + i) * 0.2; LUEURS.mettre(_p.set(feux[i], feux[i + 1], feux[i + 2]), _c.setRGB(f, 0.55 * f, 0.2 * f)); }
+  LUEURS.fin();
+  // les teintes ajoutées aux particules du moteur suivent le jour comme les siennes (Particles.update : feuilles, écume, poussière)
+  const jour = 0.3 + 0.7 * (1 - (moteur.ambiance?.s?.night || 0));
+  for (const [i, c] of ECLAIREES) PART.cols[i].copy(c).multiplyScalar(jour);
 }
 
 /** Le rythme du foyer (maquette « vie des quartiers ») : toutes les cheminées au matin, la moitié le jour, plus le soir, peu la nuit ;
@@ -822,5 +760,4 @@ chaqueImage((dt, t) => {
   majArmees(t, dt);
   majParticules(t, dt);
   dessinerActeurs();
-  majFumees(dt);
 });

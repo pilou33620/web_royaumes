@@ -5,16 +5,16 @@
 // Usure : les tronçons les plus empruntés (le plus de trajets entre lieux bâtis passent par eux, ou le trafic que donne le jeu,
 // 4e élément de chaque route, de 0 à 1) s'élargissent, et un chemin de terre très passant devient pavé.
 import { THREE, scene, hache } from './scene.js';
-import { carte, hauteur, ruban, TERRE, bordEntre, casesBaties, passage, traceRoute, casesSimples } from './plateau.js';
-import { lot, put, fige, jeter, boite, cyl, cone, sphere, couleur } from './toon.js';
+import { carte, hauteur, TERRE, bordEntre, casesBaties, passage, traceRoute, casesSimples } from './plateau.js';
+import { lot, fige, jeter } from './toon.js';
+import { chausseeRefaite, carrefourRefait } from './refaits_voies.js';
 import { MAT_TERRE, MAT_PAVE, flaques } from './boue.js';
+import { pontRefait, arbreRefait, borneRefaite } from './refaits_divers.js';
 
-// une pièce (ponts, arbres d'alignement, bornes) ; sans contour quand le plateau est en hexagones simples (vue de loin)
-const pose = (L, g, col, x, y, z, ry, ep) => put(L, g, col, x, y, z, ry, casesSimples() ? 0 : ep);
 const groupe = new THREE.Group();
 scene.add(groupe);
 // 1 chemin de terre, 2 pavée, 3 royale (Lumières), 4 impériale (Empire), 5 empierrée au macadam (révolution industrielle)
-const COULEUR = { 1: 0xc9a874, 2: 0xb9b2a2, 3: 0x8a867e, 4: 0xd8cdb4, 5: 0x5f5d5a }, LARGE = { 1: 0.07, 2: 0.075, 3: 0.085, 4: 0.1, 5: 0.095 }, EP = 0.022;
+const LARGE = { 1: 0.07, 2: 0.075, 3: 0.085, 4: 0.1, 5: 0.095 };
 let signature = '', niveauJoueur = 1, dernieres = [];
 
 /** Le niveau des routes du joueur (etat.joueur.routes.niveau) : sert aux routes que le moteur envoie sans niveau. */
@@ -47,7 +47,7 @@ export function majRoutes(routes) {
   // un tronçon de route : sur le matériau de son revêtement ; les chemins de terre gardent plus d'eau que le pavé
   const troncon = (pts, n) => {
     const u = n % 1; n = Math.floor(n);
-    (n > 1 ? LP : LT).g.push(couleur(ruban(pts, (LARGE[n] || 0.07) * (1 + u * 0.6)), COULEUR[n] || COULEUR[1]));  // (put sans le copier : il n'est ni tourné ni déplacé)
+    (n > 1 ? LP : LT).g.push(chausseeRefaite(pts, n, (LARGE[n] || 0.07) * (1 + u * 0.6)));  // (put sans le copier : il n'est ni tourné ni déplacé)
     pts.forEach(([x, z, y], k) => { if (k % (n > 1 ? 4 : 2) === 1) eau.push([x, y, z]); });
   };
   for (const [i, ls] of liens) {
@@ -59,13 +59,13 @@ export function majRoutes(routes) {
     // le tracé de plateau.js (un virage s'il y a deux bords, sinon une ligne de chaque bord au point de passage) : le décor s'en écarte
     for (const l of traceRoute(i, ls.map(([v]) => v)))
       troncon(l.map(([x, z, b, u]) => [x, z, haut(bords[b], u)]), bords.length === 2 ? Math.max(bords[0].n, bords[1].n) : bords[l[0][2]].n);
+    // carrefour ou bout de route : le disque de chaussée du moteur, posé par-dessus les liserés des branches
+    if (bords.length !== 2) { const nc = Math.max(...bords.map(b => b.n)), n0 = Math.floor(nc); (n0 > 1 ? LP : LT).g.push(carrefourRefait(c[0], y0 + 0.001 * n0 + 0.003, c[1], n0, (LARGE[n0] || 0.07) * (1 + (nc % 1) * 0.6), bords.length)); }
     if (!TERRE(C.terrain[i])) continue;
     const niv = Math.floor(Math.max(...bords.map(b => b.n))), d0 = bords[0].M, d1 = bords[1]?.M ?? c;
     if (C.riviere[i]) {
       // un pont : planches au niveau 1, pierre ensuite, avec ses parapets
-      const dx = d1[0] - d0[0], dz = d1[1] - d0[1], l = Math.hypot(dx, dz) || 1, cap = -Math.atan2(dz, dx);
-      pose(L, boite(0.5, 0.03, 0.2), niv === 1 ? 0x8b5a2b : 0xb9b3a6, c[0], y0 + 0.02, c[1], cap, EP);
-      for (const s of [-1, 1]) pose(L, boite(0.5, 0.05, 0.025), niv === 1 ? 0x6b4423 : 0x8a8478, c[0] - dz / l * s * 0.1, y0 + 0.055, c[1] + dx / l * s * 0.1, cap, 0.008);
+      pontRefait(L, niv, c[0], y0, c[1], -Math.atan2(d1[1] - d0[1], d1[0] - d0[0]));
     }
     if (niv === 3 || niv === 4) for (const b of bords) {
       // routes royale et impériale : arbres d'alignement des deux côtés (l'impériale, plus serrés : des peupliers)
@@ -73,15 +73,14 @@ export function majRoutes(routes) {
       const dx = b.M[0] - c[0], dz = b.M[1] - c[1], l = Math.hypot(dx, dz) || 1, y = hauteur(i);
       for (const s of [-1, 1]) {
         const x = c[0] + dx * 0.55 - dz / l * s * 0.2, z = c[1] + dz * 0.55 + dx / l * s * 0.2;
-        pose(L, cyl(0.018, 0.024, 0.12, 5), 0x6b4a2a, x, y + 0.06, z, 0, EP * 0.5);
-        if (niv === 4) pose(L, cone(0.04, 0.2, 6), 0x3f7f34, x, y + 0.2, z, 0, EP); else pose(L, sphere(0.07, 0), 0x4c8f3a, x, y + 0.16, z, 0, EP);
+        arbreRefait(L, niv, x, y, z, hache(i, b.v, 5 + s));
       }
     }
     if (niv === 5) for (const b of bords) {
       // route empierrée : bornes kilométriques blanches au bord
       if (hache(i, b.v, 4) > 0.5) continue;
       const dx = b.M[0] - c[0], dz = b.M[1] - c[1], l = Math.hypot(dx, dz) || 1, y = hauteur(i);
-      pose(L, boite(0.022, 0.035, 0.016), 0xf2efe6, c[0] + dx * 0.5 - dz / l * 0.07, y + 0.0175, c[1] + dz * 0.5 + dx / l * 0.07, 0, 0.004);
+      borneRefaite(L, c[0] + dx * 0.5 - dz / l * 0.07, y, c[1] + dz * 0.5 + dx / l * 0.07, -Math.atan2(dz, dx));
     }
   }
   fige(L, groupe); fige(LT, groupe, MAT_TERRE); fige(LP, groupe, MAT_PAVE);

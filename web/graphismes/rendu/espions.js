@@ -5,65 +5,46 @@
 // (d'après les événements du rapport) : renseignements obtenus, plans volés, bâtiment incendié ou saboté, espion démasqué
 // (« ! », trois gardes sortent de la ville, la cage tombe).
 import { THREE, scene, posCase, chaqueImage, hache, cam } from './scene.js';
-import { MAT, CONT, lot, put, fusion, boite, cyl, cone, sphere } from './toon.js';
+import { MAT, lot, fusion } from './toon.js';
 import { palierDe } from './modeles.js';
 import { solEn, dessus } from './plateau.js';
+import { espionRefait, longueVueRefaite, plansRefaits, cageRefaite } from './refaits_divers.js';
 import { bouffee, climat } from './vie.js';
-import { lisse, capX, capVers, versMonde, cheminLisse, feu, oublierFeu, pastille, rond, tache, soldat } from './guerre_commun.js';
+import { lisse, capX, capVers, versMonde, cheminLisse, feu, oublierFeu, pastille, soldat } from './guerre_commun.js';
+import { LUEUR } from '../engine/Maquette.js';
+import { cerceau, lueur, flammeche } from './refaits_guerre.js';
 
-const ECH_ESPION = 0.08, PEAU = 0xf0c9a0, NOIR = 0x1f1f1f;
+const ECH_ESPION = 0.08;
 const groupe = new THREE.Group();
 scene.add(groupe);
 
-// ------------------------------------------------------------------ modèles (unités de web_power, face à +x)
+// ------------------------------------------------------------------ modèles (dessins du moteur dans refaits_divers.js ; l'espion fait 2,9 de haut, face à +x)
 const cache = new Map();
 function enCache(cle, f) {
   let r = cache.get(cle);
-  if (!r) { const L = lot(); f(L); r = { g: fusion(L.g), o: fusion(L.o) }; cache.set(cle, r); }
-  const g = new THREE.Group(); g.add(new THREE.Mesh(r.g, MAT), new THREE.Mesh(r.o, CONT));
+  if (!r) { const L = lot(); f(L); r = fusion(L.g); cache.set(cle, r); }
+  const g = new THREE.Group(); g.add(new THREE.Mesh(r, MAT));
   return g;
 }
-function modeleEspion(L, roy, epoque) {
-  const ep = 0.07;
-  for (const dz of [-0.15, 0.15]) put(L, boite(0.22, 0.85, 0.26), 0x2b2b30, 0, 0.42, dz, 0, ep);
-  put(L, cone(0.66, 1.6, 8), 0x2f3542, 0, 1.45, 0, 0, ep); // la cape
-  put(L, cyl(0.31, 0.35, 0.16, 8), roy, 0, 2.0, 0, 0, 0); // écharpe aux couleurs du royaume
-  put(L, sphere(0.27, 1), PEAU, 0.03, 2.26, 0, 0, ep);
-  if (epoque === 'empire') put(L, boite(0.32, 0.36, 0.98), NOIR, 0, 2.5, 0, 0, 0.05); // bicorne
-  else if (epoque === 'industrie') { put(L, cyl(0.48, 0.48, 0.05, 12), NOIR, 0, 2.42, 0, 0, 0.04); put(L, cyl(0.25, 0.27, 0.6, 10), NOIR, 0, 2.72, 0, 0, 0.05); } // haut-de-forme
-  else put(L, cone(0.6, 0.32, 3), NOIR, 0, 2.5, 0, Math.PI, 0.05); // tricorne
-  if (epoque === 'ancien' || epoque === 'lumieres') { put(L, boite(0.24, 0.3, 0.24), 0xffd36a, 0.38, 1.18, 0.34, 0, 0.04); put(L, boite(0.06, 0.25, 0.06), 0x2b2b30, 0.38, 1.45, 0.34, 0, 0); } // lanterne
-  else { put(L, boite(0.36, 0.42, 0.2), 0x7a4a24, -0.05, 1.2, 0.62, 0, 0.04); put(L, boite(0.06, 0.06, 0.9), 0x5a3418, 0.18, 1.7, 0.3, 0, 0); } // sacoche
-}
-const longueVue = L => { const lv = cyl(0.09, 0.15, 1.3, 8); lv.rotateZ(-Math.PI / 2 + 0.25); put(L, lv, 0xc9a24a, 0.75, 2.34, 0.12, 0, 0.04); };
-const plans = L => { const r = cyl(0.13, 0.13, 0.95, 10); r.rotateX(Math.PI / 2); put(L, r, 0xf2e6c4, 0, 3.05, 0, 0, 0.04); put(L, cyl(0.145, 0.145, 0.14, 10).rotateX(Math.PI / 2), 0xb8322a, 0, 3.05, 0, 0, 0); put(L, boite(0.1, 0.7, 0.1), PEAU, 0, 2.55, 0.25, 0, 0.03); };
-function cage(L) {
-  const fer = 0x3a3a40;
-  for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; put(L, cyl(0.05, 0.05, 2.9, 5), fer, Math.cos(a) * 0.8, 1.45, Math.sin(a) * 0.8, 0, 0.03); }
-  put(L, cyl(0.9, 0.9, 0.12, 12), fer, 0, 0.06, 0, 0, 0.04); put(L, cyl(0.9, 0.9, 0.12, 12), fer, 0, 2.9, 0, 0, 0.04); put(L, cone(0.95, 0.5, 12), fer, 0, 3.2, 0, 0, 0.04);
-}
-const geoAnneau = new THREE.RingGeometry(0.1, 0.13, 32).rotateX(-Math.PI / 2);
-const matsAnneau = new Map();
-const matAnneau = roy => { let m = matsAnneau.get(roy); if (!m) { m = new THREE.MeshBasicMaterial({ color: roy, transparent: true, opacity: 0.9, depthWrite: false }); matsAnneau.set(roy, m); } return m; };
-const geoOnde = new THREE.RingGeometry(0.85, 1, 64).rotateX(-Math.PI / 2);
-const MAT_LUEUR = new THREE.PointsMaterial({ map: tache, size: 0.22, color: 0xffc86a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-const ALERTE = g => { rond(g, '#ffb02e'); g.fillStyle = '#24180f'; g.fillRect(41, 20, 14, 36); g.beginPath(); g.arc(48, 70, 8, 0, 7); g.fill(); };
-const ETOILE = g => { rond(g, '#fff2b8'); g.fillStyle = '#2f5fa8'; g.font = 'bold 50px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('✦', 48, 52); };
+// l'anneau au pied (un cerceau du moteur par couleur de royaume), l'onde dorée, la lanterne sourde : rendus par la lueur du moteur
+const geosAnneau = new Map();
+const geoAnneau = roy => { let g = geosAnneau.get(roy); if (!g) { g = cerceau(0.115, 0.016, new THREE.Color(roy).getHex(), 28); geosAnneau.set(roy, g); } return g; };
+const geoOnde = cerceau(0.925, 0.075, 0xffd36a, 64), FLAMMECHE = flammeche(), HALO = lueur({ opacity: 0.22, blending: THREE.AdditiveBlending });
 const lanterne = ep => ep === 'ancien' || ep === 'lumieres';
 
 /** Un espion posé : son corps (mis à l'échelle selon le zoom), sa longue-vue, ses plans, son anneau, sa lanterne. */
 function creerEspion(roy, epoque) {
   const g = new THREE.Group();
-  const corps = enCache(`espion|${roy}|${epoque}`, L => modeleEspion(L, roy, epoque));
-  const lv = enCache('longue-vue', longueVue), pl = enCache('plans', plans);
+  const corps = enCache(`espion|${roy}|${epoque}`, L => espionRefait(L, roy, epoque));
+  const lv = enCache('longue-vue', longueVueRefaite), pl = enCache('plans', plansRefaits);
   corps.add(lv, pl); lv.visible = pl.visible = false;
   g.add(corps); groupe.add(g);
-  const anneau = new THREE.Mesh(geoAnneau, matAnneau(roy)); groupe.add(anneau);
-  const lueur = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)), MAT_LUEUR);
-  lueur.visible = false; lueur.frustumCulled = false; groupe.add(lueur);
-  return { g, corps, lv, pl, anneau, lueur, epoque, ph: Math.random() * 10 };
+  const anneau = new THREE.Mesh(geoAnneau(roy), LUEUR); groupe.add(anneau);
+  const lant = new THREE.Mesh(FLAMMECHE, LUEUR), halo = new THREE.Mesh(FLAMMECHE, HALO); halo.scale.setScalar(3.2); lant.add(halo); // (la flamme et son halo)
+  lant.visible = false; groupe.add(lant);
+  return { g, corps, lv, pl, anneau, lueur: lant, epoque, ph: Math.random() * 10 };
 }
-function oterEspion(o) { groupe.remove(o.g, o.anneau, o.lueur); o.lueur.geometry.dispose(); }
+function oterEspion(o) { groupe.remove(o.g, o.anneau, o.lueur); } // (géométries et matériaux partagés)
 const zoom = () => Math.min(3, Math.max(1.25, cam.d / 8)); // reste lisible de loin
 
 /** Pose l'espion : position, cap (face à +x), accroupi ou non, caché ou non. */
@@ -76,7 +57,7 @@ function poserEspion(o, x, z, cap, { accroupi = false, cache = false, saut = 0 }
   o.anneau.position.set(x, y + 0.036, z); o.anneau.scale.setScalar(k);
   const lant = lanterne(o.epoque) && climat.heure !== 'jour' && !cache;
   o.lueur.visible = lant;
-  if (lant) { const q = versMonde(o.corps, 0.46, 1.2, 0.56); o.lueur.geometry.attributes.position.setXYZ(0, q.x, q.y, q.z); o.lueur.geometry.attributes.position.needsUpdate = true; }
+  if (lant) { o.lueur.position.copy(versMonde(o.corps, 0.46, 1.2, 0.56)); o.lueur.scale.setScalar(0.012 * k); }
 }
 
 // ------------------------------------------------------------------ état
@@ -144,7 +125,7 @@ const finir = objs => { for (const o of objs) o.parent?.remove(o); return false;
 // onde dorée : trois anneaux qui s'élargissent sur la région révélée
 function sceneOnde(c, duree, suivre = null) {
   const p = posCase(c), y = dessus(c) + 0.03, t0 = performance.now();
-  const ondes = [0, 1, 2].map(() => { const m = new THREE.Mesh(geoOnde, new THREE.MeshBasicMaterial({ color: 0xffd36a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })); groupe.add(m); return m; });
+  const ondes = [0, 1, 2].map(() => { const m = new THREE.Mesh(geoOnde, lueur({ opacity: 0, blending: THREE.AdditiveBlending })); groupe.add(m); return m; });
   return {
     maj(now) {
       const u = (now - t0) / 1000;
@@ -157,12 +138,12 @@ function sceneOnde(c, duree, suivre = null) {
 // plans volés : l'étoile et le rouleau montent au-dessus de la ville
 function scenePlans(c) {
   const p = posCase(c), y = dessus(c), t0 = performance.now();
-  const et = pastille(ETOILE, 0.16); et.visible = true; groupe.add(et);
-  const rouleau = enCache('plans', plans); rouleau.scale.setScalar(ECH_ESPION * 1.6); groupe.add(rouleau);
+  const et = pastille('etoile', 0.16); et.visible = true; groupe.add(et);
+  const rouleau = enCache('plans', plansRefaits); rouleau.scale.setScalar(ECH_ESPION * 1.6); groupe.add(rouleau);
   return {
     maj(now, dt, t) {
       const u = (now - t0) / 1000;
-      if (u > 5) { et.material.map.dispose(); et.material.dispose(); return finir([et, rouleau]); }
+      if (u > 5) return finir([et, rouleau]);
       const h = y + 0.5 + lisse(0, 1.5, u) * 0.4;
       et.position.set(p.x, h + 0.22, p.z); rouleau.position.set(p.x, h - 0.2, p.z); rouleau.rotation.y = t * 1.5;
       return true;
@@ -191,13 +172,13 @@ function sceneDemasque(c, auteur) {
   const o = creerEspion(couleurDe(auteur), epoque);
   const gardeC = couleurDe(V ? V.proprio : 99), pal = palierRoy(V ? V.proprio : 99);
   const gardes = [0, 1, 2].map(() => soldat(groupe, gardeC, pal));
-  const alerte = pastille(ALERTE); groupe.add(alerte);
-  const cg = enCache('cage', cage); cg.visible = false; groupe.add(cg);
+  const alerte = pastille('!'); groupe.add(alerte);
+  const cg = enCache('cage', cageRefaite); cg.visible = false; groupe.add(cg);
   const cap = capX(ici.x - p.x, ici.z - p.z);
   return {
     maj(now, dt, t) {
       const u = (now - t0) / 1000, k = zoom();
-      if (u > 9) { oterEspion(o); alerte.material.map.dispose(); alerte.material.dispose(); return finir([...gardes, alerte, cg]); }
+      if (u > 9) { oterEspion(o); return finir([...gardes, alerte, cg]); }
       poserEspion(o, ici.x, ici.z, cap + Math.PI, { accroupi: u < 0.3 });
       const y = solEn(ici.x, ici.z);
       alerte.visible = u > 0.3 && u < 6; alerte.position.set(ici.x, y + 0.3 * k + Math.abs(Math.sin(t * 6)) * 0.02, ici.z);

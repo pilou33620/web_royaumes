@@ -9,17 +9,18 @@ import { CameraRig } from './CameraRig.js';
 import { PostFX } from './PostFX.js';
 
 export const QUALITY = {
-  ultra:   { name: 'Ultra',   dpr: 2.0, shadow: 4096, msaa: 4, bloom: true, ao: true, rays: true, grass: 1 },
-  haute:   { name: 'Haute',   dpr: 1.5, shadow: 2048, msaa: 4, bloom: true, ao: true, rays: true, grass: 0.85 },
-  moyenne: { name: 'Moyenne', dpr: 1.15, shadow: 2048, msaa: 2, bloom: true, ao: false, rays: true, grass: 0.6 },
-  basse:   { name: 'Basse',   dpr: 0.85, shadow: 1024, msaa: 0, bloom: false, ao: false, rays: false, grass: 0.4 },
+  ultra:   { name: 'Ultra',   dpr: 2.0, shadow: 4096, msaa: 4, bloom: true, ao: true, rays: true, dof: true, grass: 1 },
+  haute:   { name: 'Haute',   dpr: 1.5, shadow: 2048, msaa: 2, bloom: true, ao: true, rays: true, dof: true, grass: 0.85 },
+  moyenne: { name: 'Moyenne', dpr: 1.15, shadow: 2048, msaa: 2, bloom: true, ao: false, rays: true, dof: true, grass: 0.6 },
+  basse:   { name: 'Basse',   dpr: 0.85, shadow: 1024, msaa: 0, bloom: false, ao: false, rays: false, dof: false, grass: 0.4 },
 };
 
 export class Engine {
   /** container : l'élément qui reçoit le canevas ; ou, avec canvas (un canevas déjà dans la page), son parent, et la taille
    *  suivie est celle du canevas (une carte qui ne couvre qu'une partie de la page). */
-  constructor(container, { quality = 'haute', canvas = null } = {}) {
+  constructor(container, { quality = 'haute', canvas = null, contenu = 'tous' } = {}) {
     this.container = container;
+    this.contenu = contenu; // 'quartiers' | 'batiments' | 'tous' (CONTENUS de Buildings.js) : ce que le moteur pose et propose
     this.listeners = {};
     this.systems = [];
     this.time = 0;
@@ -61,7 +62,6 @@ export class Engine {
     this.ambiance?.setShadowSize(this.q.shadow);
     this.post.q = this.q;
     this.post.build();
-    this.resetPerf(5);
     this.emit('quality', id);
   }
 
@@ -97,11 +97,9 @@ export class Engine {
   }
 
   /** Ignore la mesure des FPS quelques secondes (génération, compilation des shaders). */
-  resetPerf(sec = 6) { this.grace = sec; }
 
   start() {
     this.clock.start();
-    this.resetPerf(8);
     let acc = 0, frames = 0, slow = 0;
     const loop = () => {
       requestAnimationFrame(loop);
@@ -113,19 +111,9 @@ export class Engine {
       for (const s of this.systems) s.update?.(sdt, this.time, dt);
       this.post.render(dt, this.time);
       this.emit('frame', dt);
-      // Mesure des FPS et baisse automatique de qualité si ça rame longtemps
+      // Mesure des images par seconde (affichée ; la qualité ne change que sur demande)
       acc += dt; frames++;
-      if (acc > 1) {
-        this.fps = frames / acc; acc = 0; frames = 0;
-        if (this.grace > 0) { this.grace--; slow = 0; }
-        slow = this.fps < 26 && !(this.grace > 0) ? slow + 1 : 0;
-        if (slow >= 4 && this.autoQuality !== false) {
-          const order = ['ultra', 'haute', 'moyenne', 'basse'];
-          const i = order.indexOf(this.qualityId);
-          if (i < order.length - 1) { this.setQuality(order[i + 1]); this.emit('autoquality', order[i + 1]); }
-          slow = 0;
-        }
-      }
+      if (acc > 1) { this.fps = frames / acc; acc = 0; frames = 0; }
     };
     loop();
   }

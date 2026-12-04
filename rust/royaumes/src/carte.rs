@@ -34,6 +34,8 @@ pub struct Options {
     pub difficulte: f64,
     pub brigands: bool,
     pub capitale: String,
+    /// sur la carte « france » : la ville du joueur (un nom de `france::VILLES`)
+    pub ville: String,
 }
 
 impl Default for Options {
@@ -53,6 +55,7 @@ impl Default for Options {
             difficulte: 1.0,
             brigands: true,
             capitale: "Valdor".into(),
+            ville: "Paris".into(),
         }
     }
 }
@@ -63,8 +66,11 @@ impl Options {
         if !["petite", "moyenne", "grande"].contains(&self.taille.as_str()) {
             self.taille = "moyenne".into();
         }
-        if !FORMES.contains(&self.forme.as_str()) {
+        if !FORMES.contains(&self.forme.as_str()) && self.forme != "france" {
             self.forme = "classique".into();
+        }
+        if !crate::france::VILLES.iter().any(|v| v.nom == self.ville) {
+            self.ville = "Paris".into();
         }
         self.oceans = self.oceans.clamp(10, 75);
         self.forets = self.forets.min(85);
@@ -91,10 +97,16 @@ impl Options {
         if self.forme == "aleatoire" {
             return FORMES[Hasard::new(self.graine ^ 0xF0F0_F0F0).indice(FORMES.len() - 1)];
         }
+        if self.forme == "france" {
+            return "france";
+        }
         FORMES.iter().copied().find(|f| *f == self.forme).unwrap_or("classique")
     }
 
     pub fn dimensions(&self) -> (i32, i32) {
+        if self.forme == "france" {
+            return crate::france::dimensions(&self.taille);
+        }
         match self.taille.as_str() {
             "petite" => (32, 24),
             "grande" => (58, 42),
@@ -557,17 +569,22 @@ impl Carte {
         }
         let mut m = Carte { l, h: ht, cases, rivieres: Vec::new() };
         let n = m.cases.len();
+        // la France en archipel : ses îles, ses massifs et ses fleuves sont donnés (france.rs) ; le reste se tire comme ailleurs
+        let france = forme == "france";
+        if france {
+            crate::france::relief(&mut m, &o.taille, o.graine);
+        }
 
         // océans : pourcentage exact des cases
         let mut tri: Vec<usize> = (0..n).collect();
         tri.sort_by(|&a, &b| m.cases[a].alt.total_cmp(&m.cases[b].alt));
         let n_eau = n * sil.eau(o.oceans) / 100;
-        for (k, &i) in tri.iter().enumerate() {
+        for (k, &i) in tri.iter().enumerate().filter(|_| !france) {
             if k < n_eau || m.cases[i].alt < -5.0 {
                 m.cases[i].t = Terrain::Profond;
             }
         }
-        if !classique {
+        if !classique && !france {
             let seuil = m.cases[tri[n_eau.min(n - 1)]].alt;
             sil.retoucher(&mut m, seuil);
             m.mers_fermees(forme == "terres");
@@ -587,7 +604,7 @@ impl Carte {
         let nt = terres.len();
         let n_mt = nt * o.montagnes as usize / 100;
         let n_col = (nt as f64 * (o.montagnes.max(3) as f64) / 100.0 * 1.4) as usize;
-        for (k, &(i, _)) in terres.iter().enumerate() {
+        for (k, &(i, _)) in terres.iter().enumerate().filter(|_| !france) {
             if k < n_mt {
                 m.cases[i].t = Terrain::Montagne;
             } else if k < n_mt + n_col {
@@ -633,8 +650,8 @@ impl Carte {
                 lac.push(y);
             }
         }
-        // rivières : descendent des reliefs vers l'eau
-        for _ in 0..o.rivieres {
+        // rivières : descendent des reliefs vers l'eau (la France a ses fleuves)
+        for _ in 0..if france { 0 } else { o.rivieres } {
             let mut sources: Vec<usize> = (0..n)
                 .filter(|&i| {
                     matches!(m.cases[i].t, Terrain::Montagne | Terrain::Colline)

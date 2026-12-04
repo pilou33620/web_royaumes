@@ -4,14 +4,18 @@
 import { THREE, scene, chaqueImage, hache, cam, posCase, voisins, qualite } from './scene.js';
 import { carte, TERRE } from './plateau.js';
 import { climat } from './vie.js';
+import { aileFaune, ombrePoisson, poissonSaut } from './refaits_vie.js';
+import { surfaceMaterial } from '../engine/shared.js';
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler();
 const MER = -0.15;
+// le matériau des surfaces du moteur, d'une seule teinte (facettes plates, brume, nuit ; sans neige : ce sont des bêtes)
+const mat = (couleur, extra = {}) => { const m = surfaceMaterial({ snow: false, roughness: 0.8 }); m.flatShading = true; m.vertexColors = false; m.color.set(couleur); m.setValues(extra); return m; };
 const inst = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.count = 0; m.frustumCulled = false; m.castShadow = m.receiveShadow = false; scene.add(m); return m; };
 
 // ------------------------------------------------------------------ oiseaux migrateurs : un vol en V qui passe
-const AILE = new THREE.BoxGeometry(0.16, 0.012, 0.04);
-const NO = 15, M_OISEAU = new THREE.MeshBasicMaterial({ color: 0x2b2b30 });
+const AILE = aileFaune();
+const NO = 15, M_OISEAU = mat(0x2b2833);  // (la teinte des oiseaux du moteur, Ambient.js)
 const AILES_G = inst(AILE.clone().translate(-0.08, 0, 0), M_OISEAU, NO), AILES_D = inst(AILE.clone().translate(0.08, 0, 0), M_OISEAU, NO);
 let vol = null, attente = 8;
 const NEV = 72, ENV_G = inst(AILE.clone().translate(-0.06, 0, 0).scale(0.7, 1, 0.7), M_OISEAU, NEV), ENV_D = inst(AILE.clone().translate(0.06, 0, 0).scale(0.7, 1, 0.7), M_OISEAU, NEV), envols = [];
@@ -26,10 +30,10 @@ function nouveauVol() {
 }
 
 // ------------------------------------------------------------------ bancs de poissons près des côtes
-const POISSON = new THREE.CylinderGeometry(1, 1, 0.002, 6).scale(1, 1, 0.4);
-const NP = 8, NBANCS = 6, M_POISSON = new THREE.MeshBasicMaterial({ color: 0x1f3d52, transparent: true, opacity: 0.55, depthWrite: false });
-const POISSONS = inst(POISSON, M_POISSON, NP * NBANCS), M_SAUT = new THREE.MeshToonMaterial({ color: 0xc9d6de });
-const SAUT = inst(new THREE.SphereGeometry(1, 6, 4).scale(1, 0.4, 0.35), M_SAUT, 1);
+const POISSON = ombrePoisson();
+const NP = 8, NBANCS = 6, M_POISSON = mat(0x1f3d52, { transparent: true, opacity: 0.55, depthWrite: false });
+const POISSONS = inst(POISSON, M_POISSON, NP * NBANCS), M_SAUT = mat(0xc9d6de, { roughness: 0.35 });
+const SAUT = inst(poissonSaut(), M_SAUT, 1);
 let carteVue = null, cotes = [], bancs = [];
 function lieux(C) {
   carteVue = C; cotes = [];

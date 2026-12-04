@@ -4,8 +4,9 @@
 import { THREE, scene, posCase, voisins, chaqueImage, lerp, hache } from './scene.js';
 import { maillageBatiment, maillageChantier, maillageArmee, maillageGarde, palierDe, brasBarriere, PIECES_EMPIRE } from './modeles.js';
 import { dessus, solEn, hauteurEn, carte, degager } from './plateau.js';
-import { toon, lot, put, fige } from './toon.js';
-import { etiquette, balayer, banniere, effet, deplacer, masquer } from './etiquettes.js';
+import { MAT } from './toon.js';
+import { ailesRefaites, etoffeRefaite } from './refaits_voies.js';
+import { etiquette, balayer, banniere, effet, deplacer, masquer, BOUCLIER } from './etiquettes.js';
 import { bouffee, climat, MONDE } from './vie.js';
 import { trace, humidite } from './boue.js';
 import { toitsDe } from './ambiance.js';
@@ -56,15 +57,7 @@ function viderParts(p) {
 }
 
 // les ailes du moulin (unités du plateau, comme la maquette) : quatre bras de bois et leurs toiles
-const lotAiles = (() => {
-  const La = lot();
-  for (let j = 0; j < 4; j++) { put(La, new THREE.BoxGeometry(0.05, 0.44, 0.014).translate(0, 0.22, 0).rotateZ(j * Math.PI / 2), 0x8b5a2b, 0, 0, 0, 0, 0.008); put(La, new THREE.BoxGeometry(0.16, 0.012, 0.006).translate(0, 0.3, 0.01).rotateZ(j * Math.PI / 2), 0xe9dcc0, 0, 0, 0, 0, 0); }
-  return La;
-})();
-const geoAiles = fige(lotAiles).children.map(m => [m.geometry, m.material]);
-const geoDrapeau = new THREE.PlaneGeometry(0.22, 0.13, 6, 1).translate(0.11, 0, 0);
-const matsDrapeau = new Map(); // un matériau par couleur, partagé par les drapeaux des bâtiments (un par drapeau avant la 2.30.0)
-const matDrapeau = c => { let m = matsDrapeau.get(c); if (!m) { m = toon(new THREE.Color(c), { side: THREE.DoubleSide }); matsDrapeau.set(c, m); } return m; };
+const geoAiles = [[ailesRefaites(), MAT]]; // (les ailes du moulin du moteur, sur son matériau)
 
 function creerParts(b, mesh, anim, couleur, arret) {
   for (const a of anim) {
@@ -81,7 +74,7 @@ function creerParts(b, mesh, anim, couleur, arret) {
       grp.rotation.z = arret ? 0.4 : 0;
       parts.ailes.push({ batiment: b.id, obj: grp, pivot, arret }); // à l'arrêt : les ailes du moulin ne tournent plus
     } else if (a.type === 'drapeau') {
-      const m = new THREE.Mesh(geoDrapeau.clone(), matDrapeau(a.couleur || couleur));
+      const m = new THREE.Mesh(etoffeRefaite(a.couleur || couleur), MAT); m.castShadow = true;
       m.position.copy(p);
       groupe.add(m);
       parts.drapeaux.push({ batiment: b.id, obj: m, phase: hache(b.id) * 6 });
@@ -123,7 +116,7 @@ export function synchroniser(etat) {
     const ex = batis.get(b.id);
     if (ex && ex.cle === cle) continue;
     if (ex) { groupe.remove(ex.mesh); if (ex.chantier) { groupe.remove(ex.chantier); ex.chantier.clear(); } viderParts(b.id); }  // clear : les ouvriers du chantier cessent d'être animés
-    const { mesh, anim, boites, rel } = maillageBatiment({ cle: b.cle, couleur: couleurs[b.proprio], epoque: etat.epoque.cle, saison: etat.saison, neige: etat.meteo.neige_sol, niveau, ruine });
+    const { mesh, anim, boites, rel } = maillageBatiment({ id: b.id, cle: b.cle, couleur: couleurs[b.proprio], epoque: etat.epoque.cle, saison: etat.saison, neige: etat.meteo.neige_sol, niveau, ruine });
     const { x, z } = posCase(b.case), y = dessus(b.case);
     mesh.position.set(x, y, z);
     mesh.rotation.y = b.face || 0;
@@ -284,7 +277,7 @@ function placerGarnisons(etat) {
   }
 }
 function etiquetteArmee(id, v) {
-  const html = `<div class="arm ${selArmee === id ? 'sel' : ''} ${v.marche ? 'marche' : ''}" style="--c:${couleurs[v.proprio]}">🛡 ${v.n}</div>`;
+  const html = `<div class="arm ${selArmee === id ? 'sel' : ''} ${v.marche ? 'marche' : ''}" style="--c:${couleurs[v.proprio]}">${BOUCLIER}${v.n}</div>`;
   etiquette('a' + id, html, v.x, 0.95, v.z, { dy: -6, loin: 75 });
 }
 export function selectionnerArmee(id) {
@@ -382,10 +375,7 @@ chaqueImage((dt, t) => {
   }
   for (const b of braises) if (Math.random() < dt * 0.7) bouffee(b.x + (Math.random() - 0.5) * 0.3, b.y, b.z + (Math.random() - 0.5) * 0.3, 'noire', 0.55); // braises des ruines
   for (const d of parts.drapeaux) {
-    const pos = d.obj.geometry.attributes.position;
-    for (let k = 0; k < pos.count; k++) { const x = pos.getX(k); pos.setZ(k, Math.sin(t * (4 + vent.v * 6) + x * 18 + d.phase) * 0.025 * (x / 0.22) * (0.4 + vent.v)); }
-    pos.needsUpdate = true;
-    d.obj.rotation.y = vent.dir;
+    d.obj.rotation.y = vent.dir + Math.sin(t * (2.4 + vent.v * 3) + d.phase) * 0.45 * (0.4 + vent.v);
   }
 });
 export const vent = { v: 0.3, dir: 0 };

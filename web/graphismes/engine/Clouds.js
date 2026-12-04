@@ -111,7 +111,7 @@ export class Clouds {
       this.u.uLit.value.copy(A.fog).lerp(A.sun, 0.25).multiplyScalar(0.95 + this.e.ambiance.sun.intensity * 0.03 + flash * 2.5);
       this.u.uShade.value.copy(A.fog).multiplyScalar(0.9 + flash * 1.5).lerp(A.hg, 0.08);
       const sunK = this.e.ambiance.sun.intensity;
-      this.u.uLitHi.value.setRGB(1, 1, 1).lerp(A.sun, 0.25).multiplyScalar(Math.min(1.15, 0.35 + sunK * 0.25) + flash * 2.5);
+      this.u.uLitHi.value.setRGB(1, 1, 1).lerp(A.sun, 0.5).multiplyScalar(Math.min(1.15, 0.35 + sunK * 0.25) + flash * 2.5);
       this.u.uShadeHi.value.copy(A.zen).lerp(A.fog, 0.45).lerp(new THREE.Color(1, 1, 1).multiplyScalar(1 - A.night * 0.75), 0.45).multiplyScalar(0.85 + flash * 1.5);
     }
     const fog = W ? W.fog : 0, cloud = W ? W.cloud : 0.2;

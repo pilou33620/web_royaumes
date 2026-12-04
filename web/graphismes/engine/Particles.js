@@ -24,6 +24,7 @@ const TYPES = {
   spark:  { sys: 1, life: [1.0, 2.2], size: [0.1, 0.05], rise: 2.6, spread: 1.6, alpha: 1, col: 3, gravity: 2.6, heat: true, drift: 0.3 },
   bomb:   { sys: 1, life: [1.8, 3.0], size: [0.24, 0.14], rise: 3.6, spread: 2.4, alpha: 1, col: 4, gravity: 3.0, heat: true, drift: 0.2 },
 };
+for (const k of ['steam', 'smoke', 'dark']) TYPES[k + '_q'] = { ...TYPES[k], size: TYPES[k].size.map(v => v * 0.3), life: TYPES[k].life.map(v => v * 0.6), rise: TYPES[k].rise * 0.45 }; // les fumées des miniatures (quartiers)
 TYPES.bounce.gravity = 7; TYPES.leaf.gravity = 0.9; TYPES.fire.heat = true;
 
 function makeSystem(n, additive) {
