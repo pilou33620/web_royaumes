@@ -90,7 +90,7 @@ e.vegetation = new Vegetation(e); e.vegetation.scale = 0.62; // (à l'échelle d
 e.particles = e.add(new Particles(e));
 e.clouds = e.add(new Clouds(e));
 e.fow = e.add(new FogOfWar(e)); e.fow.setOn(false);
-e.ambient = e.add(new Ambient(e));
+e.ambient = e.add(new Ambient(e)); e.ambient.echelleFaune = 0.45; // (les bêtes des forêts à l'échelle des quartiers)
 e.horizon = new Horizon(e);
 e.rivers = new Rivers(e);
 e.lights = e.add(new LightPools(e));

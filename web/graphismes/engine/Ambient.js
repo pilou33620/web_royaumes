@@ -31,6 +31,7 @@ export class Ambient {
   constructor(engine) {
     this.e = engine;
     this.enabled = true;
+    this.echelleFaune = 1; // la taille des bêtes des forêts (un jeu aux villes miniatures la réduit)
     // Oiseaux : quatre espèces (un vol chacune), chacune en trois pièces instanciées (corps, aile gauche, aile droite) ;
     // les ailes battent en tournant à l'épaule et se figent par moments (vol plané), l'oiseau s'incline dans le virage
     this.perFlock = 7;
@@ -182,7 +183,7 @@ export class Ambient {
           const saut = b.nom === 'lapin' ? Math.abs(Math.sin(t * 9 + o.ph)) * 0.012 * marche : b.nom === 'renard' ? Math.abs(Math.sin(t * 12 + o.ph)) * 0.003 * marche : 0;
           p.set(o.x + o.dx * u, o.y + saut, o.z + o.dz * u);
           q.setFromAxisAngle(up, Math.atan2(o.dx * sens, o.dz * sens));
-          m4.compose(p, q, s.setScalar(o.s * 2.2) /* à l'échelle stylisée des arbres */); b.m.setMatrixAt(i, m4);
+          m4.compose(p, q, s.setScalar(o.s * 2.2 * this.echelleFaune) /* à l'échelle stylisée des arbres */); b.m.setMatrixAt(i, m4);
         });
         b.m.count = b.liste.length; b.m.instanceMatrix.needsUpdate = true;
       }

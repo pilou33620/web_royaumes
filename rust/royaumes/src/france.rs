@@ -63,7 +63,10 @@ struct Ile {
     ville: Option<usize>,
 }
 
-/// Les îles à leur place, repoussées jusqu'à ne plus se toucher en restant près de leur place (comme le moteur).
+/// La mer à laisser entre deux îles, en cases du jeu.
+const BRAS_DE_MER: f64 = 5.0;
+
+/// Les îles à leur place (grossies pour le jeu), repoussées jusqu'à laisser un bras de mer entre elles en restant près de leur place.
 fn iles(taille: &str) -> Vec<Ile> {
     let (ech, cos, lon0, lat0) = (21.0, (46.2f64).to_radians().cos(), 1.8, 46.2);
     let place = |lon: f64, lat: f64| ((lon - lon0) * cos * ech, (lat0 - lat) * ech);
@@ -73,13 +76,17 @@ fn iles(taille: &str) -> Vec<Ile> {
     }).collect();
     let (x, z) = place(CORSE.0, CORSE.1);
     v.push(Ile { x, z, rad: 9.0, rot: 1.5, asp: (1.3, 0.55), mont: &[(0.0, 0.0, 0.5, 3.6), (0.3, 0.25, 0.35, 2.4), (-0.3, -0.25, 0.35, 2.4)], ville: None });
+    for i in v.iter_mut() {
+        i.rad *= grosseur(taille);
+    }
     let depart: Vec<(f64, f64)> = v.iter().map(|i| (i.x, i.z)).collect();
+    let mer = BRAS_DE_MER / echelle(taille); // (en unités du moteur)
     for _ in 0..200 {
         for a in 0..v.len() {
             for b in a + 1..v.len() {
                 let (dx, dz) = (v[b].x - v[a].x, v[b].z - v[a].z);
                 let d = dx.hypot(dz).max(0.01);
-                let min = (v[a].rad + v[b].rad) * 1.12 + 9.0;
+                let min = (v[a].rad + v[b].rad) * 1.3 + mer; // (1,3 : l'aspect et le bruit des côtes débordent du rayon)
                 if d < min {
                     let f = (min - d) / 2.0 / d;
                     v[a].x -= dx * f;
@@ -93,9 +100,6 @@ fn iles(taille: &str) -> Vec<Ile> {
             i.x += (x0 - i.x) * 0.015;
             i.z += (z0 - i.z) * 0.015;
         }
-    }
-    for i in v.iter_mut() {
-        i.rad *= grosseur(taille);
     }
     v
 }
@@ -169,9 +173,10 @@ pub fn relief(m: &mut Carte, taille: &str, graine: u64) {
             }
         }
     }
-    // un bras de mer entre deux îles : la terre qui touche une autre île redevient la mer
+    // au moins deux cases de mer entre deux îles : la terre à deux cases d'une autre île redevient la mer
+    let avant = ile_de.clone();
     for c in 0..n {
-        if ile_de[c] != usize::MAX && m.voisins(c).iter().any(|&v| ile_de[v] != usize::MAX && ile_de[v] != ile_de[c]) {
+        if avant[c] != usize::MAX && m.rayon(c, 2).iter().any(|&v| avant[v] != usize::MAX && avant[v] != avant[c]) {
             m.cases[c].t = Terrain::Profond;
             m.cases[c].alt = -1.0;
             ile_de[c] = usize::MAX;
@@ -281,8 +286,28 @@ mod essais {
                 assert!(m.cases[x].terre(), "{taille} : {} dans l'eau", VILLES[i].nom);
                 assert!(c[..i].iter().all(|&y| m.cases[y].comp != m.cases[x].comp), "{taille} : {} partage son île", VILLES[i].nom);
             }
+            // au moins trois cases de mer entre les îles de deux villes (les terres d'un seul tenant, villes comprises)
+            let mut ile = vec![usize::MAX; m.cases.len()];
+            for (k, &x) in c.iter().enumerate() {
+                let mut f = vec![x];
+                ile[x] = k;
+                while let Some(y) = f.pop() {
+                    for v in m.voisins(y) {
+                        if m.cases[v].terre() && ile[v] == usize::MAX {
+                            ile[v] = k;
+                            f.push(v);
+                        }
+                    }
+                }
+            }
+            let terre: Vec<usize> = (0..m.cases.len()).filter(|&i| ile[i] != usize::MAX).collect();
+            for &a in &terre {
+                for &b in &terre {
+                    assert!(ile[a] == ile[b] || m.dist(a, b) > 3, "{taille} : {} et {} à moins de trois cases", VILLES[ile[a]].nom, VILLES[ile[b]].nom);
+                }
+            }
             let (l, h) = dimensions(taille);
-            assert!(l > 20 && h > 30 && l < 70 && h < 90, "{taille} : {l}×{h}");
+            assert!(l > 20 && h > 30 && l < 80 && h < 100, "{taille} : {l}×{h}");
         }
     }
 }

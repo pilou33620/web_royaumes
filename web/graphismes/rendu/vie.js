@@ -16,6 +16,8 @@ export const climat = { genre: 'soleil', froid: true, vent: 0.3, dir: 0, nuages:
   sec: 0, poudre: 1, pluieForte: false, apresPluie: false, pollution: 0, eauSale: 0, famine: false };
 import { guirlandeVie, clochetonVie, clocheVie, fleurVie, bonhommeVie, traverseVie, railVie, ballastVie, drapVie, epiVie, flammeVie } from './refaits_vie.js';
 const ECH = 0.04, ECH_BAT = 0.1, DALLE = 0.025, MER = -0.15;
+// les bêtes à l'échelle des quartiers du moteur (un cerf : un peu plus haut qu'un de leurs passants) : le quart des gens de la carte
+const BETE = ECH * 0.25;
 const JOUR = () => climat.heure !== 'nuit';
 const PLUIE = () => climat.pluie;
 const dehors = () => JOUR() && !PLUIE();
@@ -321,7 +323,7 @@ function reconstruire(etat, C, fetes, train) {
     const k = posCase(i), y = P.dessus(i);
     for (const n of [0, 1]) {
       const x = k.x + (hache(i, n, 40) - 0.5) * 0.6, z = k.z + (hache(i, n, 50) - 0.5) * 0.5, a = hache(j, n, 60) * 6, ph = n * 2.1 + j;
-      ajoute(A('vache', ECH * 0.9), (t, dt, o) => { o.position.set(x + Math.sin(t * 0.15 + ph) * 0.08, y, z); o.rotation.y = a + Math.sin(t * 0.2 + ph) * 0.8; }, () => JOUR() && climat.saison !== 0);
+      ajoute(A('vache', BETE * 0.9), (t, dt, o) => { o.position.set(x + Math.sin(t * 0.15 + ph) * 0.08, y, z); o.rotation.y = a + Math.sin(t * 0.2 + ph) * 0.8; }, () => JOUR() && climat.saison !== 0);
     }
   });
 
@@ -330,14 +332,14 @@ function reconstruire(etat, C, fetes, train) {
     const k = posCase(i), y = P.dessus(i), quand = () => dehors() && climat.saison !== 0;
     for (let n = 0; n < 5; n++) {
       const cx = k.x + (hache(i, n, 41) - 0.5) * 0.35, cz = k.z + (hache(i, n, 42) - 0.5) * 0.3, ph = n * 1.9 + j;
-      ajoute(A('mouton', ECH * 0.85), (t, dt, o) => {
+      ajoute(A('mouton', BETE * 0.85), (t, dt, o) => {
         const u = t * 0.12 + ph; o.position.set(cx + Math.sin(u) * 0.06, y, cz + Math.cos(u * 0.8) * 0.05);
         o.rotation.set(0, -u + Math.PI / 2, Math.sin(t * 0.7 + ph) > 0.5 ? -0.35 : 0);   // (et broute de temps en temps)
       }, quand);
     }
     const bx = k.x + 0.3, bz = k.z + 0.18;
     ajoute(A('berger'), (t, dt, o) => { o.position.set(bx, y, bz); o.rotation.set(0, Math.PI + Math.sin(t * 0.15 + j) * 0.6, 0); }, quand);
-    ajoute(A('chien', ECH * 0.9), (t, dt, o) => {
+    ajoute(A('chien', BETE * 0.9), (t, dt, o) => {
       // il fait le tour du troupeau en courant, puis s'arrête un moment
       const cy = (t + j * 5) % 14, u = cy < 6 ? cy * 1.05 : 6 * 1.05, a = u + j;
       o.position.set(k.x + Math.cos(a) * 0.3, y + (cy < 6 ? Math.abs(Math.sin(t * 11)) * 0.006 : 0), k.z + Math.sin(a) * 0.26); o.rotation.y = -a - Math.PI;
@@ -373,7 +375,7 @@ function reconstruire(etat, C, fetes, train) {
     const y = Math.max(P.dessus(i), P.dessus(n));
     gr.forEach(([esp, tl], j) => {
       const bx = (k.x + q.x) / 2 + (j ? (hache(g, j, 33) - 0.5) * 0.25 : 0), bz = (k.z + q.z) / 2 + (j ? (hache(g, j, 34) - 0.5) * 0.25 : 0), ph = g * 1.7 + j * 0.35, v = esp === 'renard' ? 0.35 : esp === 'sanglier' ? 0.3 : 0.18;
-      ajoute(A(esp, ECH * tl), (t, dt, o) => {
+      ajoute(A(esp, BETE * tl), (t, dt, o) => {
         // va-et-vient le long de la lisière, avec des haltes pour brouter ; le renard trotte
         const p = t * v + ph, u = Math.sin(p - 0.6 * Math.sin(p)) * 0.4, sens = Math.cos(p - 0.6 * Math.sin(p)) >= 0 ? 1 : -1;
         o.position.set(bx + ex * u, y + (esp === 'renard' ? Math.abs(Math.sin(t * 7 + ph)) * 0.01 : 0), bz + ez * u); o.rotation.y = Math.atan2(-ez * sens, ex * sens);
