@@ -5,7 +5,7 @@
 //  Le tracé est celui des jeux de web_engine (mêmes courbes que leurs barques) : points() et falls le donnent.
 // ─────────────────────────────────────────────────────────────
 import * as THREE from '../three/three.module.js';
-import { U, NOISE_GLSL, ATMOS_PARS, atmosGLSL, surfaceMaterial } from './shared.js';
+import { U, NOISE_GLSL, ATMOS_PARS, atmosGLSL, surfaceMaterial, EAU_GLSL } from './shared.js';
 
 /** Le hasard stable de web_engine (même tracé que les jeux). */
 function hache(a, b = 0, c = 0) {
@@ -46,17 +46,35 @@ export class Rivers {
     this.bankMat = surfaceMaterial({ snow: true, roughness: 0.95 }); // (sable dans les sommets ; la couleur du matériau, un jeu la règle : crue, vues)
     this.bankMat.polygonOffset = true; this.bankMat.polygonOffsetFactor = -1; this.bankMat.polygonOffsetUnits = -1;
     const m = this.waterMat = new THREE.MeshStandardMaterial({ color: EAU, roughness: 0.18, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.eau = m.defines.EAU = 0; // niveau de l'eau (engine.q.eau) : 1 et 2, vaguelettes, ciel reflété et reflet du soleil, comme la mer
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, U, this.u);
+      Object.assign(sh.uniforms, U, this.u, { uSunCol: this.e.terrain?.waterUniforms.uSunCol ?? { value: new THREE.Color(0) } });
       sh.vertexShader = 'attribute vec2 aFlow;\nvarying vec2 vFlow;\nvarying vec3 vWPr;\n' + sh.vertexShader
         .replace('#include <begin_vertex>', '#include <begin_vertex>\n vFlow = aFlow;')
         .replace('#include <project_vertex>', '#include <project_vertex>\n vWPr = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-      sh.fragmentShader = `varying vec2 vFlow;\nvarying vec3 vWPr;\nuniform float uTime, uIceR;\n${ATMOS_PARS}\n${NOISE_GLSL}\n` + sh.fragmentShader
+      sh.fragmentShader = `varying vec2 vFlow;\nvarying vec3 vWPr;\nuniform float uTime, uIceR;\n${ATMOS_PARS}\n${NOISE_GLSL}
+        #if EAU >= 1
+          ${EAU_GLSL}
+          uniform vec3 uSunDir, uSunCol; uniform vec2 uCloudOff; uniform float uCloudShadow;
+        #endif\n` + sh.fragmentShader
         .replace('#include <color_fragment>', `#include <color_fragment>
           float run = uTime * (1.0 - uIceR);
           float st = vnoise(vec2(vFlow.y * 2.5, vFlow.x * 3.0 - run * 1.1)) * 0.6 + vnoise(vec2(vFlow.y * 6.0, vFlow.x * 7.0 - run * 2.3)) * 0.4;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.97, 1.0), smoothstep(0.6, 0.85, st) * 0.4 * (1.0 - uIceR));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95), smoothstep(0.75, 1.0, abs(vFlow.y)) * 0.35);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          #if EAU >= 1
+            vec2 sl = vaguelettes(vWPr.xz, run, length(fwidth(vWPr.xz))) * 0.06;
+            normal = normalize(normal + (viewMatrix * vec4(sl.x, 0.0, sl.y, 0.0)).xyz);
+          #endif`)
+        .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+          #if EAU >= 1
+            float fres = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 4.0);
+            vec3 nW = (vec4(normal, 0.0) * viewMatrix).xyz;
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, cielReflet(reflect(normalize(vWPr - cameraPosition), nW), vWPr.xz, uCloudOff, uCloudShadow), (0.08 + 0.92 * fres) * 0.7 * (1.0 - uIceR));
+            vec3 Lv = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+            gl_FragColor.rgb += uSunCol * pow(max(dot(reflect(-normalize(vViewPosition), normal), Lv), 0.0), 140.0) * 1.2 * (1.0 - uIceR);
+          #endif`)
         .replace('#include <fog_fragment>', '#include <fog_fragment>\n' + atmosGLSL('vWPr'));
     };
     m.customProgramCacheKey = () => 'riviere';
@@ -89,7 +107,7 @@ export class Rivers {
           pts.push([x, c.h + 0.012, z, flot]);
         }
         this.pts.set(i, pts.map(p => [p[0], p[2]]));
-        const w = av ? 0.19 : 0.12;
+        const w = (av ? 0.19 : 0.12) * (ch.large || 1); // (ch.large : un grand fleuve, plus large)
         ruban(B.P, B.F, pts.map(p => [p[0], c.h + 0.006, p[2], p[3]]), w + 0.11);
         ruban(W.P, W.F, pts, w);
         // une cascade quand la case suivante est plus basse (ou l'eau)
@@ -104,6 +122,11 @@ export class Rivers {
     }
     const poser = (L, mat, ombre) => { if (!L.P.length) return; const m = new THREE.Mesh(geometrie(L.P, L.F, mat === this.bankMat ? SABLE : null), mat); m.receiveShadow = ombre; this.group.add(m); };
     poser(B, this.bankMat, true); poser(W, this.waterMat, false); poser(C, this.waterMat, false);
+  }
+
+  update() {
+    const n = this.e.q.eau ?? 0;
+    if (n !== this.eau) { this.eau = this.waterMat.defines.EAU = n; this.waterMat.needsUpdate = true; }
   }
 
   /** Les points du tracé des rivières, par case ([x, z]). */

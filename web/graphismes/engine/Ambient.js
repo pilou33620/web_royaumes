@@ -8,6 +8,8 @@ import { Geo } from './models.js';
 
 const clampB = (d) => Math.min(Math.max(d * 0.7, 5), 14); // rayon de la zone peuplée de bêtes
 const _roll = new THREE.Quaternion(), _Z = new THREE.Vector3(0, 0, 1), _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
+// objets de travail de update (ni objet ni fonction créés à chaque image)
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 
 function glowPoints(n, color) {
   const g = new THREE.BufferGeometry();
@@ -146,13 +148,13 @@ export class Ambient {
     const on = this.enabled;
     // ── Oiseaux (jour, temps calme)
     const birdsOn = on && night < 0.6 && wet < 0.4 && (W ? W.wind < 0.85 : true);
-    for (const S of this.especes) for (const x of [S.corps, ...S.ailes]) x.visible = birdsOn;
+    for (const S of this.especes) S.corps.visible = S.ailes[0].visible = S.ailes[1].visible = birdsOn;
     if (birdsOn) {
-      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      const m4 = _m4, q = _q, p = _p, s = _s, up = _up;
       const scale = 0.55 + rig.dist / 110;
       let i = 0;
-      this.flocks.forEach((f, fi) => {
-        const S = this.especes[fi], E = S.E;
+      for (let fi = 0; fi < this.flocks.length; fi++) {
+        const f = this.flocks[fi], S = this.especes[fi], E = S.E;
         const a = t * f.sp + f.ph;
         const cx = rig.target.x + f.ox + Math.cos(a) * f.r, cz = rig.target.z + f.oz + Math.sin(a) * f.r;
         const hx = -Math.sin(a), hz = Math.cos(a);
@@ -165,26 +167,27 @@ export class Ambient {
           S.corps.setMatrixAt(k, m4);
           // battement : par rafales, puis ailes tendues en vol plané
           const plane = E.plane * Math.max(0, Math.sin(t * 0.35 + o.ph * 3)), batt = Math.sin(t * E.battF + o.ph) * 0.65 * (1 - plane) + 0.12;
-          S.ailes.forEach((A, d) => { _m.makeRotationZ(d ? batt : -batt); A.setMatrixAt(k, _m2.multiplyMatrices(m4, _m)); });
+          for (let d = 0; d < 2; d++) { _m.makeRotationZ(d ? batt : -batt); S.ailes[d].setMatrixAt(k, _m2.multiplyMatrices(m4, _m)); }
         }
-        for (const x of [S.corps, ...S.ailes]) x.instanceMatrix.needsUpdate = true;
-      });
+        S.corps.instanceMatrix.needsUpdate = S.ailes[0].instanceMatrix.needsUpdate = S.ailes[1].instanceMatrix.needsUpdate = true;
+      }
     }
     // ── Faune des forêts (le jour, de près)
     const fauneOn = on && night < 0.7 && rig.dist < 30;
     for (const b of this.betes) b.m.visible = fauneOn;
     if (fauneOn) {
       if (!this.fauneBase || this.fauneBase.distanceTo(rig.target) > clampB(rig.dist) * 0.4 || Math.abs(this.fauneDist - rig.dist) > rig.dist * 0.5) this.seedFaune();
-      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      const m4 = _m4, q = _q, p = _p, s = _s, up = _up;
       for (const b of this.betes) {
-        b.liste.forEach((o, i) => {
+        for (let i = 0; i < b.liste.length; i++) {
+          const o = b.liste[i];
           // va-et-vient avec des haltes (pour brouter) ; le lapin bondit, le renard trotte
           const w = t * b.v + o.ph, u = Math.sin(w - 0.6 * Math.sin(w)) * 0.22, sens = Math.cos(w - 0.6 * Math.sin(w)) >= 0 ? 1 : -1, marche = Math.abs(Math.cos(w - 0.6 * Math.sin(w)));
           const saut = b.nom === 'lapin' ? Math.abs(Math.sin(t * 9 + o.ph)) * 0.012 * marche : b.nom === 'renard' ? Math.abs(Math.sin(t * 12 + o.ph)) * 0.003 * marche : 0;
           p.set(o.x + o.dx * u, o.y + saut, o.z + o.dz * u);
           q.setFromAxisAngle(up, Math.atan2(o.dx * sens, o.dz * sens));
           m4.compose(p, q, s.setScalar(o.s * 2.2 * this.echelleFaune) /* à l'échelle stylisée des arbres */); b.m.setMatrixAt(i, m4);
-        });
+        }
         b.m.count = b.liste.length; b.m.instanceMatrix.needsUpdate = true;
       }
     }

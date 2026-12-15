@@ -10,7 +10,11 @@ import { surfaceMaterial, saisonne } from './shared.js';
 export { saisonne };
 import { abrite } from './Terrain.js';
 
-const SECTEUR = 16; // côté d'un secteur de végétation (unités du monde)
+const SECTEUR = 32; // côté d'un secteur de végétation (unités du monde) ; 16 : 1,5 fois plus d'appels de dessin pour 12 % de triangles en moins
+const BLANC = new THREE.Color(1, 1, 1);
+// Distance caméra ↔ bord d'un secteur (× scale) au-delà de laquelle les petites plantes sans ombre ne sont plus dessinées (quelques
+// pixels, des centaines de milliers de triangles) et les espèces qui ont une forme simple (lo) passent à celle-ci.
+const LOIN_HERBE = 70, LOIN_ARBRE = 45;
 
 const PALETTE = {
   temperate: [0x8fb63c, 0xa4c23f, 0x7aa63e, 0xc4cc48, 0xd6d250, 0xb4c644, 0x9cbc40, 0x6c9c3a],
@@ -73,7 +77,8 @@ function lisse(g, cy) {
 function kinds() {
   const trunk = (h, r = 0.03) => new Geo().cyl(r * 0.7, r, h, 5, 0x7a5236).build();
   const K = {};
-  K.round = { crown: lisse(new Geo().ball(0.19, 0xffffff, { y: 0.35 }, 2).ball(0.13, 0xffffff, { x: 0.11, y: 0.3, z: 0.04 }, 1).ball(0.12, 0xffffff, { x: -0.09, y: 0.31, z: -0.08 }, 1).ball(0.12, 0xffffff, { x: -0.02, y: 0.46, z: 0.07 }, 1).build(), 0.3), trunk: trunk(0.24), sway: 0.05, shadow: true };
+  K.round = { crown: lisse(new Geo().ball(0.19, 0xffffff, { y: 0.35 }, 2).ball(0.13, 0xffffff, { x: 0.11, y: 0.3, z: 0.04 }, 1).ball(0.12, 0xffffff, { x: -0.09, y: 0.31, z: -0.08 }, 1).ball(0.12, 0xffffff, { x: -0.02, y: 0.46, z: 0.07 }, 1).build(), 0.3), trunk: trunk(0.24), sway: 0.05, shadow: true,
+    lo: lisse(new Geo().ball(0.21, 0xffffff, { y: 0.37 }, 1).build(), 0.37) }; // (de loin : une boule, 80 triangles au lieu de 420)
   K.cypress = { crown: lisse(new Geo().ball(0.12, 0xffffff, { y: 0.4, sy: 2.7 }, 1).build(), 0.4), trunk: trunk(0.1), sway: 0.05, shadow: true };
   K.pine = { crown: new Geo().cone(0.16, 0.32, 8, 0xffffff, { y: 0.1 }).cone(0.135, 0.3, 8, 0xffffff, { y: 0.3 }).cone(0.105, 0.28, 8, 0xffffff, { y: 0.5 }).cone(0.07, 0.26, 8, 0xffffff, { y: 0.68 }).build(), trunk: trunk(0.14), sway: 0.03, shadow: true };
   // Palmier : tronc courbé + palmes retombantes
@@ -144,6 +149,7 @@ function kinds() {
   K.lily = { crown: new Geo().cyl(0.08, 0.08, 0.008, 7, 0xffffff).build() };
   K.floe = { crown: new Geo().cyl(0.2, 0.24, 0.035, 7, 0xffffff, { sx: 1.25 }).build(), shadow: true }; // plaque de banquise, plate et anguleuse
   K.ice = { crown: new Geo().ball(0.26, 0xffffff, { y: 0.0, sy: 0.4 }).build(), shadow: true };
+  for (const [n, k] of Object.entries(K)) k.herbe = !k.shadow && n !== 'wheat'; // (le blé fait les champs : vu de loin aussi)
   return K;
 }
 function shift(g, x, y, z) { g.translate(x, y, z); return g; }
@@ -160,6 +166,7 @@ export class Vegetation {
     this.secteurs = {}; // « espèce|secteur » → { crown, trunk, cap }
     this.trunkMat = surfaceMaterial({ snow: false });
     this.scale = 1; // facteur de taille de toute la végétation (un jeu aux bâtiments plus petits la réduit)
+    engine.add?.(this); // (update : formes de loin)
     this.season = 2; // 0 hiver (feuillus nus, fleurs fanées), 1 printemps (vert tendre, arbres en fleurs), 2 été, 3 automne (feuillages roux)
   }
 
@@ -240,6 +247,18 @@ export class Vegetation {
     this.rebuild();
   }
 
+  /** Selon la distance de chaque secteur à la caméra : petites plantes cachées, arbres en forme simple (voir LOIN_HERBE). */
+  update() {
+    const cam = this.e.camera?.position; if (!cam) return;
+    for (const cle in this.secteurs) {
+      const { crown, k } = this.secteurs[cle], b = crown.boundingSphere;
+      if (!b || !(k.herbe || k.lo)) continue;
+      const d = cam.distanceTo(b.center) - b.radius;
+      if (k.herbe) crown.visible = d < LOIN_HERBE * this.scale;
+      else crown.geometry = d < LOIN_ARBRE * this.scale ? k.crown : k.lo;
+    }
+  }
+
   rebuild() {
     const by = {};
     for (const it of this.items) (by[it.kind] ||= []).push(it);
@@ -269,9 +288,10 @@ export class Vegetation {
           if (kind === 'wheat' || !k.shadow) crown.userData.noAO = true;
           crown.castShadow = !!k.shadow; crown.receiveShadow = true;
           let trunk = null;
-          if (k.trunk) { trunk = new THREE.InstancedMesh(k.trunk, this.trunkMat, cap); trunk.castShadow = true; trunk.receiveShadow = true; this.group.add(trunk); }
+          // (troncs teintés de blanc comme les couronnes : une seule variante du matériau d'ombre partagé, sinon three refait getProgram à chaque alternance)
+          if (k.trunk) { trunk = new THREE.InstancedMesh(k.trunk, this.trunkMat, cap).setColorAt(0, BLANC); trunk.castShadow = true; trunk.receiveShadow = true; this.group.add(trunk); }
           this.group.add(crown);
-          ms = this.secteurs[cle] = { crown, trunk, cap };
+          ms = this.secteurs[cle] = { crown, trunk, cap, k };
         }
         list.forEach((it, i) => {
           const c = it.cell;
@@ -285,7 +305,8 @@ export class Vegetation {
           if (ms.trunk) ms.trunk.setMatrixAt(i, m4);
           if (k !== 1) { sc.multiplyScalar(k); m4.compose(p, q, sc); }
           ms.crown.setMatrixAt(i, m4);
-          ms.crown.setColorAt(i, col.setHex(hex));
+          col.setHex(hex); this.e.pollution?.salir(kind, c.i, col); // (feuillage jauni par la pollution du sol, voir Pollution.js)
+          ms.crown.setColorAt(i, col);
         });
         for (const o of [ms.crown, ms.trunk]) if (o) { o.count = list.length; o.instanceMatrix.needsUpdate = true; o.computeBoundingSphere(); o.boundingSphere.radius += 0.6; } // (marge : le balancement au vent)
         if (ms.crown.instanceColor) ms.crown.instanceColor.needsUpdate = true;

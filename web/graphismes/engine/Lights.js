@@ -48,7 +48,7 @@ export class LightPools {
     for (const l of this.e.roads?.lamps || []) src.push({ x: l.x + Math.sin(l.ry) * 0.08, y: l.y + 0.012, z: l.z + Math.cos(l.ry) * 0.08, r: 0.42, c: WARM, k: 1 });
     for (const it of this.e.buildings?.items.values() || []) {
       const def = CATALOG[it.type]; const sp = SPECIAL[it.type];
-      if (sp === null) continue;
+      if (sp === null || (def.cat === 'quartiers' && it.variant > 2)) continue; // (chantier, ruine, friche : pas âme qui vive)
       const P = POOL[def.cat] || POOL.ville;
       src.push({ x: it.cell.x, y: it.cell.h + 0.042, z: it.cell.z, r: P.r, c: sp || P.c, k: P.k });
     }

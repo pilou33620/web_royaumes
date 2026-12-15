@@ -10,6 +10,8 @@ les graphismes se modifient dans web_engine_3D (`src/`), puis `npm run lib`, pui
   Les modules de contenu (bâtiments anciens et modernes, armées, vie, quartiers, marine, sièges, forts, espions…) sont ceux de
   web_engine, rendus avec les matériaux du moteur.
 - `engine/` : les fichiers du moteur dont `rendu/` a besoin. `rendu/scene.js` exporte `moteur` (l'objet `Engine`) pour aller plus loin.
+- `ville/` : la simulation de ville, sans rendu (règles, spécialités, économie, saisons, IA : `simulation.js`, `donnees.js`, `specialites.js`…) ;
+  ses valeurs sont le catalogue par défaut, qu'un jeu modifie ou complète avant `creerMonde` (README du moteur, « Simulation de ville »).
 - `three/` : three.js et les modules d'exemples qu'utilise le moteur.
 
 La page du jeu : `<canvas id="carte">`, `<div id="etiquettes">`, `<div id="eclair">` et la feuille `graphismes/rendu/rendu.css`.
@@ -27,4 +29,8 @@ Les appels de web_engine ne changent pas ; ils rendent les modèles redessinés 
 - `rendu/quartiers.js` : `majQuartiers` (promeneurs, linge, jour de marché, réverbères et allumeur autour des bâtiments redessinés) ;
 - `rendu/marine.js`, `rendu/forts.js` : navires, chaloupes et forts du moteur, sur la logique de web_engine.
 - `rendu/modernes.js` : `BAT`, `QBAT`, `bFerme` (installations et quartiers modernes, quatre variantes qui tournent), supports de lignes ;
+- `rendu/reseaux.js` : `cables(attaches, kv)`, `particules(n, couleur)`, `tuyau`, `coude`, `regard`, `matTuyau` — câbles des lignes,
+  courant, conduites d'eau et de chaleur, aux matériaux du moteur (sans contours) ;
+- `rendu/toon.js` : `translucide(opacité, couleur?)` pour les fantômes de construction et les chantiers ;
+- `fige()` (toon.js) rend toujours le lot en unités de 10 par case, modèle du moteur compris (`modele()` le ramène à × 0,1) ;
 - remparts, sièges, vie des campagnes, bivouacs, chantiers, espions, chroniques, rail, routes : pièces du moteur, sur la logique de web_engine.
