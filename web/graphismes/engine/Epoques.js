@@ -31,8 +31,8 @@ export function teinter(engine, type, couleur) {
   if (!CATALOG[id]) { const R = REFAITS[a[1]][a[0]]; inscrire(id, { ...CATALOG[type], hidden: true }, (rng, v = 0) => R(rng, v, couleur)); engine.buildings.models[id] = new Array(CATALOG[id].variants || 1); }
   return id;
 }
-/** La saison (0 hiver … 3 automne) : le terrain et la végétation la suivent (Terrain, Vegetation) ; les modèles sont réassemblés. */
-export function setSaison(engine, s) { SAISON.v = s; engine.terrain?.setSeason?.(s); engine.vegetation?.setSeason?.(s); engine.buildings.resetModels(); if (engine.liaisons) engine.liaisons.dirty = true; }
+/** La saison (0 hiver … 3 automne) : le terrain et la végétation la suivent (Terrain, Vegetation) ; les modèles sont réassemblés (peu à peu : Buildings.perimer). */
+export function setSaison(engine, s) { SAISON.v = s; engine.terrain?.setSeason?.(s); engine.vegetation?.setSeason?.(s); engine.buildings.perimer(); if (engine.liaisons) engine.liaisons.dirty = true; }
 
 Object.assign(CATEGORIES, { habitat: 'Habitat', ressources: 'Ressources', artisanat: 'Artisanat', commerce: 'Commerce', services: 'Services', militaire: 'Militaire', admin: 'Expansion', batiments: 'Bâtiments', armee: 'Armée', agents: 'Agents', defense: 'Défense' });
 

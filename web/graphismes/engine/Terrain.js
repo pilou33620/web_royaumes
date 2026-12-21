@@ -2,16 +2,22 @@
 //  Terrain : piliers hexagonaux (dessus biseauté + flancs blancs), eau, lave.
 // ─────────────────────────────────────────────────────────────
 import * as THREE from '../three/three.module.js';
-import { CORNERS, DIRS } from './hex.js';
+import { CORNERS, DIRS, SQRT3, hexToWorld } from './hex.js';
+import { Reflector } from '../three/examples/jsm/objects/Reflector.js';
 import { BIOMES } from './biomes.js';
-import { makeRng } from './noise.js';
-import { U, surfaceMaterial, NOISE_GLSL, ATMOS_PARS, atmosGLSL } from './shared.js';
+import { makeRng, smoothstep } from './noise.js';
+import { U, surfaceMaterial, NOISE_GLSL, ATMOS_PARS, atmosGLSL, EAU_GLSL } from './shared.js';
+import { textures } from './Textures.js';
 
 const BOTTOM = -3.2;   // base des piliers en bordure de carte
 const INNER = 0.93;    // rayon du dessus (le reste = liseré blanc aux ruptures de niveau)
-const _c = new THREE.Color(), _c2 = new THREE.Color();
+const _c = new THREE.Color(), _c2 = new THREE.Color(), _coin = [0, 1, 2, 3, 4, 5].map(() => new THREE.Color()), _side = new THREE.Color(), _sideDark = new THREE.Color(), _rim = new THREE.Color(), _bas0 = new THREE.Color(), _bas1 = new THREE.Color(), _base = new THREE.Color(), _v2 = new THREE.Vector2(), _m4 = new THREE.Matrix4();
+const REFLET = 0.5; // définition de la réflexion plane (niveau d'eau 2), en part de celle de l'image : un quart des pixels
 const VERTS = new Set(['grass', 'meadow', 'forest', 'jungle', 'swamp']), SAISONS = { 0: [0xa59a78, 0.45], 1: [0xa6d860, 0.25], 3: [0xc8a050, 0.35] };
 // 1 herbe · 2 sable · 3 terre craquelée · 4 roche · 5 neige · 6 boue/volcan
+// Relief en terrasses (grid.terrasses) : flancs de roche à strates (bandes de STRATE, alignées sur toute la carte), liseré clair et chaud, pied ombré
+const STRATE = 0.05, TONS = [1, 0.8, 0.93, 0.72, 1.08, 0.86], LISERE = new THREE.Color(0xf4ead6);
+const ROCHE = { beach: 0xd6bb8e, desert: 0xd0a468, savanna: 0xa8664a, rock: 0x948e86, snow: 0xa29ea8, volcanic: 0x4e4654 };
 const SOIL = { grass: 1, meadow: 1, forest: 1, jungle: 1, tundra: 1, beach: 2, desert: 2, shallow: 8, deep: 2, savanna: 3, rock: 4, snow: 5, marsh: 6, swamp: 6, volcanic: 7 };
 
 /** Eau abritée (rivière, lac, anse) : une case d'eau avec beaucoup de terre à deux cases à la ronde. */
@@ -21,29 +27,37 @@ export function abrite(c) {
   return t > 0 && l / t > 0.42;
 }
 
-/** Petit constructeur de géométrie non indexée à couleurs par sommet. */
+/** Petit constructeur de géométrie non indexée à couleurs par sommet (tampons Float32 qui doublent : des millions de sommets sur l'archipel). */
 export class MeshBuilder {
-  constructor() { this.p = []; this.c = []; this.s = []; this.soil = 0; }
+  constructor() { this.n = 0; this.P = new Float32Array(2304); this.C = new Float32Array(2304); this.S = new Float32Array(768); this.soil = 0; }
+  get p() { return this.P.subarray(0, 3 * this.n); } // (les positions posées ; p.length : vide ou non)
   tri(a, b, c, ca, cb = ca, cc = ca, expect = null) {
     if (expect) {
       const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
       const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      if (nx * expect[0] + ny * expect[1] + nz * expect[2] < 0) { [b, c] = [c, b]; [cb, cc] = [cc, cb]; }
+      if (nx * expect[0] + ny * expect[1] + nz * expect[2] < 0) { const t = b, tc = cb; b = c; c = t; cb = cc; cc = tc; }
     }
-    this.p.push(...a, ...b, ...c);
-    this.c.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
-    this.s.push(this.soil, this.soil, this.soil);
+    let C = this.out, k = this.k; // (repeindre : les couleurs seules, à leur place)
+    if (C) this.k += 9;
+    else {
+      k = 3 * this.n;
+      if (k + 9 > this.P.length) { const g = (A) => { const B = new Float32Array(2 * A.length); B.set(A); return B; }; this.P = g(this.P); this.C = g(this.C); this.S = g(this.S); }
+      const P = this.P, S = this.S, n = this.n; C = this.C;
+      P[k] = a[0]; P[k + 1] = a[1]; P[k + 2] = a[2]; P[k + 3] = b[0]; P[k + 4] = b[1]; P[k + 5] = b[2]; P[k + 6] = c[0]; P[k + 7] = c[1]; P[k + 8] = c[2];
+      S[n] = S[n + 1] = S[n + 2] = this.soil; this.n += 3;
+    }
+    C[k] = ca.r; C[k + 1] = ca.g; C[k + 2] = ca.b; C[k + 3] = cb.r; C[k + 4] = cb.g; C[k + 5] = cb.b; C[k + 6] = cc.r; C[k + 7] = cc.g; C[k + 8] = cc.b;
   }
   quad(a, b, c, d, ca, cb, cc, cd, expect) { // a-b-c-d dans l'ordre du contour
     this.tri(a, b, c, ca, cb, cc, expect);
     this.tri(a, c, d, ca, cc, cd, expect);
   }
   build() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
-    g.setAttribute('aSoil', new THREE.Float32BufferAttribute(this.s, 1));
+    const g = new THREE.BufferGeometry(), n = this.n;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.P.subarray(0, 3 * n), 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.C.subarray(0, 3 * n), 3));
+    g.setAttribute('aSoil', new THREE.Float32BufferAttribute(this.S.subarray(0, n), 1));
     g.computeVertexNormals(); // non indexé → normales de facettes (rendu low-poly)
     return g;
   }
@@ -56,6 +70,7 @@ export class Terrain {
     this.group.name = 'terrain';
     engine.scene.add(this.group);
     this.material = surfaceMaterial({ snow: true, roughness: 0.92, soil: true });
+    textures(engine); // (textures procédurales selon engine.q.textures)
     this.brown = 0.8; // part d'eau brune dans les rivières, les lacs et les anses (0 : eau claire partout)
     this.season = 2; // 0 hiver (herbe jaunie), 1 printemps (vert tendre), 2 été, 3 automne (herbe rousse)
     this.waterUniforms = {
@@ -64,7 +79,10 @@ export class Terrain {
       uMud: { value: new THREE.Color(0x9a5236) }, uSky: { value: new THREE.Color(0xbfd8f0) },
       uWave: { value: 1 }, uFlecks: { value: 0.4 }, uRain: { value: 0 }, uFlood: { value: 0 }, uIce: { value: 0 }, uSeaIce: { value: 1 }, // uSeaIce : part de la glace qui prend hors des lacs (c.lake)
       uSunCol: { value: new THREE.Color(1, 0.95, 0.85) },
+      uShoreTex: { value: null }, uReflTex: { value: null }, uReflMat: { value: new THREE.Matrix4() }, uReflK: { value: 0 }, // niveaux d'eau 1 et 2
     };
+    this.refletVue = new THREE.Matrix4(); // projection × vue de la caméra au dernier rendu du reflet
+    this.eau = 0; // niveau de l'eau (engine.q.eau) : 0 comme avant, 1 vaguelettes + ciel reflété + liseré d'écume, 2 + vrais reflets
   }
 
   build(grid) {
@@ -76,7 +94,7 @@ export class Terrain {
   }
 
   /** La saison (0 hiver … 3 automne) : la couleur des prairies et des forêts change. */
-  setSeason(s) { if (s === this.season) return; this.season = s; if (this.grid) this.rebuildPillars(); }
+  setSeason(s) { if (s === this.season) return; this.season = s; if (this.mesh) this.buildPillars(true); } // (seules les couleurs du dessus changent : ni géométrie, ni texture de profondeur, ni lave à refaire)
 
   rebuildPillars() {
     if (this.mesh) { this.group.remove(this.mesh); this.mesh.geometry.dispose(); }
@@ -107,23 +125,33 @@ export class Terrain {
     return _c.clone();
   }
 
-  buildPillars() {
+  /** Les piliers ; repeindre : seulement les couleurs des cases que la saison touche, dans la géométrie déjà faite (this.debuts : début de chaque case dans l'attribut couleur). */
+  buildPillars(repeindre = false) {
     const grid = this.grid, mb = new MeshBuilder();
     const rng = makeRng(grid.seed + ':terrain');
-    const UP = [0, 1, 0];
+    const UP = [0, 1, 0], roc = !!grid.terrasses;
     const tops = new Map(); for (const c of grid.cells) tops.set(c, this.topColor(c, rng));
-    for (const c of grid.cells) {
+    const col = repeindre && this.mesh.geometry.attributes.color, debuts = repeindre ? this.debuts : this.debuts = new Int32Array(grid.cells.length);
+    if (col) mb.out = col.array;
+    for (const [ci, c] of grid.cells.entries()) {
+      if (!repeindre) debuts[ci] = 3 * mb.n;
+      else if (!VERTS.has(c.biome) && !c.n.some(n => n && VERTS.has(n.biome))) continue; // (ni elle ni ses voisines n'ont de couleur de saison)
+      else mb.k = debuts[ci];
       const b = BIOMES[c.biome] || BIOMES.grass;
       const h = c.h, cx = c.x, cz = c.z;
       const top = tops.get(c);
       // Couleur d'un coin : moyenne des cases de même niveau qui s'y touchent → le sol se fond d'une case à l'autre, sans contour
-      const coin = [0, 1, 2, 3, 4, 5].map((i) => {
-        const k = top.clone(); let w = 1;
-        for (const n of [c.n[(i + 5) % 6], c.n[i]]) if (n && Math.abs(n.h - h) < 0.03) { k.add(tops.get(n)); w++; }
-        return k.multiplyScalar(1 / w);
-      });
-      const side = new THREE.Color(b.side);
-      const sideDark = side.clone().multiplyScalar(0.86);
+      const coin = _coin;
+      for (let i = 0; i < 6; i++) {
+        const k = coin[i].copy(top); let w = 1;
+        for (let d = 5; d <= 6; d++) { const n = c.n[(i + d) % 6]; if (n && Math.abs(n.h - h) < 0.03) { k.add(tops.get(n)); w++; } }
+        k.multiplyScalar(1 / w);
+      }
+      // terrasses : le sol s'assombrit au pied d'une case plus haute (ombre de contact)
+      const pied = roc && h >= 0 ? c.n.map(n => !!n && n.h > h + 0.03) : null;
+      if (pied) for (let i = 0; i < 6; i++) if (pied[(i + 5) % 6] || pied[i]) coin[i].multiplyScalar(0.75);
+      const side = _side.set(b.side);
+      const sideDark = _sideDark.copy(side).multiplyScalar(0.86);
       const center = [cx, h, cz];
       const inner = CORNERS.map(([x, z]) => [cx + x * INNER, h, cz + z * INNER]);
       // Dessus (texture procédurale selon le biome)
@@ -137,30 +165,46 @@ export class Terrain {
         const cliff = drop > 0.03, big = drop > 0.2;
         const bev = big ? 0.045 : cliff ? 0.025 : 0;
         const rimK = c.biome === 'volcanic' ? 0.18 : c.h < 0 ? 0 /* pas de liseré sous l'eau : le fond du lagon reste uni */ : big ? 0.88 : 0.6;
-        const rim = cliff ? top.clone().lerp(_c2.setHex(0xffffff), rimK) : null;
+        const rim = cliff ? (pied ? _rim.copy(top).lerp(LISERE, big ? 0.5 : 0.35) : _rim.copy(top).lerp(_c2.setHex(0xffffff), rimK)) : null;
         mb.soil = cliff ? 0 : SOIL[c.biome] || 0; // à plat, la texture du sol continue jusqu'au bord
         const o0 = [cx + CORNERS[i][0], h - bev, cz + CORNERS[i][1]];
         const o1 = [cx + CORNERS[j][0], h - bev, cz + CORNERS[j][1]];
         const a = Math.PI / 3 * i;
         const outN = [Math.cos(a), 0, Math.sin(a)];
-        mb.quad(inner[i], inner[j], o1, o0, rim || coin[i], rim || coin[j], rim || coin[j], rim || coin[i], [outN[0], 1, outN[2]]);
+        const bas0 = pied?.[i] ? _bas0.copy(coin[i]).multiplyScalar(0.55) : null, bas1 = pied?.[i] ? _bas1.copy(coin[j]).multiplyScalar(0.55) : null; // (le bord au pied du flanc voisin, plus sombre)
+        mb.quad(inner[i], inner[j], o1, o0, rim || coin[i], rim || coin[j], rim || bas1 || coin[j], rim || bas0 || coin[i], [outN[0], 1, outN[2]]);
         mb.soil = 0;
-        if (cliff) {
+        if (cliff && pied) this.flanc(mb, o0, o1, Math.max(nh - 0.06, BOTTOM), nh, ROCHE[c.biome] ?? 0xa88c6c, outN);
+        else if (cliff) {
           const yb = Math.max(nh - 0.06, BOTTOM); // descend un peu sous le voisin : aucune fente visible
           const b0 = [o0[0], yb, o0[2]], b1 = [o1[0], yb, o1[2]];
           // Dégradé : plus sombre en bas (occlusion ambiante simulée)
           const t = Math.min(1, (h - yb) / 2.5);
-          const bottomCol = side.clone().lerp(sideDark, 0.35 + 0.65 * t);
+          const bottomCol = _bas0.copy(side).lerp(sideDark, 0.35 + 0.65 * t);
           mb.quad(o0, o1, b1, b0, side, side, bottomCol, bottomCol, outN);
         }
       }
     }
+    if (col) { col.needsUpdate = true; return; }
     const geo = mb.build();
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     this.mesh.name = 'pillars';
     this.group.add(this.mesh);
+  }
+
+  /** Flanc de falaise des terrasses, de o0-o1 jusqu'à yb : strates de roche (bandes de STRATE à hauteur fixe, donc alignées d'une case à l'autre),
+   *  plus sombre en descendant et au pied (nh : le sol voisin) ; sous l'eau, un seul pan sombre. */
+  flanc(mb, o0, o1, yb, nh, roche, outN) {
+    const top = o0[1], bas = Math.max(yb, Math.min(-0.1, top - STRATE)), base = _base.set(roche);
+    const teinte = (o, y, k) => o.copy(base).multiplyScalar(TONS[(((k + 1000) * 2654435761) >>> 0) % TONS.length] * (1 - 0.3 * Math.min(1, (top - y) / 0.5)) * (0.68 + 0.32 * smoothstep(nh - 0.02, nh + 0.08, y)));
+    const pan = (y0, y1, c0, c1) => mb.quad([o0[0], y0, o0[2]], [o1[0], y0, o1[2]], [o1[0], y1, o1[2]], [o0[0], y1, o0[2]], c0, c0, c1, c1, outN);
+    for (let y0 = top; y0 > bas + 1e-4;) {
+      const k = Math.ceil(y0 / STRATE - 1e-4) - 1, y1 = Math.max(bas, k * STRATE); // la strate k va de k·STRATE à (k+1)·STRATE
+      pan(y0, y1, teinte(_bas0, y0, k), teinte(_bas1, y1, k)); y0 = y1;
+    }
+    if (yb < bas) pan(bas, yb, teinte(_bas0, bas, -1).multiplyScalar(0.8), _bas1.copy(base).multiplyScalar(0.35));
   }
 
   /** Texture de profondeur pour l'eau : R = profondeur, G = boue (marais), B = froid. */
@@ -215,6 +259,34 @@ export class Terrain {
     this.waterUniforms.uDepthTex.value = tex;
     this.waterUniforms.uExtent.value = E;
     this.waterUniforms.uCenter.value.set(grid.cx || 0, grid.cz || 0);
+    if (this.eau >= 1) this.buildShoreTexture();
+  }
+
+  /** Distance signée à la côte (niveaux d'eau 1 et 2), exacte aux arêtes des hexagones : le liseré d'écume suit les falaises au trait.
+   *  Mêmes coordonnées que la texture de profondeur ; texel = (d + 0,25) / 1,25 (d en unités, négatif sous la terre, plafonné à 1). */
+  buildShoreTexture() {
+    const grid = this.grid, N = 1024, E = this.waterUniforms.uExtent.value, cx = grid.cx || 0, cz = grid.cz || 0, k = N / (2 * E);
+    const data = new Uint8Array(N * N).fill(255), H = SQRT3 / 2, terre = (c) => !!c && c.h >= 0;
+    const D = DIRS.map(([q, r]) => { const p = hexToWorld(q, r); return [p.x / SQRT3, p.z / SQRT3]; }); // vers les voisins (arête i à H du centre)
+    for (const c of grid.cells) {
+      const t = terre(c), bord = c.n.map(n => terre(n) !== t);
+      if (!bord.includes(true)) continue;
+      const i0 = (v, o) => Math.max(0, Math.floor((v - 1 - o + E) * k)), i1 = (v, o) => Math.min(N - 1, Math.ceil((v + 1 - o + E) * k));
+      for (let y = i0(c.z, cz), y1 = i1(c.z, cz); y <= y1; y++) for (let x = i0(c.x, cx), x1 = i1(c.x, cx); x <= x1; x++) {
+        const px = cx - E + (x + 0.5) / k - c.x, pz = cz - E + (y + 0.5) / k - c.z;
+        if (D.some(([dx, dz]) => px * dx + pz * dz > H + 1e-4)) continue; // hors de cet hexagone
+        let d = 1;
+        D.forEach(([dx, dz], i) => {
+          if (!bord[i]) return;
+          const s = Math.max(-0.5, Math.min(0.5, pz * dx - px * dz)); // le long de l'arête (demi-longueur 0,5)
+          d = Math.min(d, Math.hypot(px - dx * H + dz * s, pz - dz * H - dx * s));
+        });
+        data[y * N + x] = Math.round(Math.max(0, ((t ? -d : d) + 0.25) / 1.25) * 255);
+      }
+    }
+    this.waterUniforms.uShoreTex.value?.dispose();
+    const tex = this.waterUniforms.uShoreTex.value = new THREE.DataTexture(data, N, N, THREE.RedFormat);
+    tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
   }
 
   buildWater() {
@@ -223,9 +295,10 @@ export class Terrain {
     const geo = new THREE.PlaneGeometry(size, size, 1, 1);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.1, metalness: 0, transparent: true, depthWrite: false });
+    mat.defines.EAU = this.eau;
     const wu = this.waterUniforms;
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, wu, { uTime: U.uTime, uCloudShadow: U.uCloudShadow, uCloudOff: U.uCloudOff, uHFog: U.uHFog, uHFogTop: U.uHFogTop, uFowTex: U.uFowTex, uFowExtent: U.uFowExtent, uFowCenter: U.uFowCenter, uFowOn: U.uFowOn, uSunDir: U.uSunDir, uNight: U.uNight });
+      Object.assign(sh.uniforms, wu, { uSkyHor: U.uSkyHor, uSkyZen: U.uSkyZen, uTime: U.uTime, uCloudShadow: U.uCloudShadow, uCloudOff: U.uCloudOff, uHFog: U.uHFog, uHFogTop: U.uHFogTop, uFowTex: U.uFowTex, uFowExtent: U.uFowExtent, uFowCenter: U.uFowCenter, uFowOn: U.uFowOn, uSunDir: U.uSunDir, uNight: U.uNight });
       sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <project_vertex>',
         '#include <project_vertex>\n vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       sh.fragmentShader = `varying vec3 vWPos;
@@ -233,6 +306,10 @@ export class Terrain {
         uniform vec3 uDeep, uShallow, uMud, uSky, uSunDir, uSunCol; uniform vec2 uCloudOff;
         ${ATMOS_PARS}
         ${NOISE_GLSL}
+        #if EAU >= 1
+          ${EAU_GLSL}
+          uniform sampler2D uShoreTex, uReflTex; uniform mat4 uReflMat; uniform float uReflK;
+        #endif
         // Ronds de pluie : anneaux qui s'élargissent sur une grille aléatoire
         float ripples(vec2 p, float sc, float sp){
           vec2 g = p * sc; vec2 id = floor(g); vec2 f = fract(g) - 0.5;
@@ -264,7 +341,16 @@ export class Terrain {
           // Vagues qui viennent lécher la côte (lignes d'écume qui avancent)
           float wl = sin(depth * 75.0 - uTime * 1.7 + n1 * 3.0);
           float waves = smoothstep(0.82, 0.98, wl) * (1.0 - smoothstep(0.03, 0.17, depth)) * smoothstep(0.0, 0.025, depth) * (1.0 - marais) * (1.0 - landW);
-          foam = max(foam, waves * 0.8);
+          #if EAU >= 1
+            // Écume des côtes : un liseré net collé aux falaises, rongé par le bruit, et des rouleaux qui viennent y mourir
+            float dl = mix(1.0, texture2D(uShoreTex, clamp(duv, 0.0, 1.0)).r * 1.25 - 0.25, inside);
+            float lis = (1.0 - smoothstep(0.03, 0.1 + 0.12 * n2, dl)) * 0.95 + (1.0 - smoothstep(0.0, 0.3, dl)) * 0.25 * n1;
+            float rou = fract(dl * 2.2 + uTime * 0.3 + n1 * 0.35);
+            rou = smoothstep(0.0, 0.05, rou) * (1.0 - smoothstep(0.05, 0.2, rou)) * (1.0 - smoothstep(0.1, 0.8, dl)) * smoothstep(0.35, 0.6, n1 * 0.6 + n2 * 0.4);
+            foam = max(foam, min(1.0, lis + rou * 0.8) * (1.0 - marais) * (1.0 - 0.6 * mud) * (1.0 - landW * clamp(uFlood * 3.0, 0.0, 1.0)));
+          #else
+            foam = max(foam, waves * 0.8);
+          #endif
           diffuseColor.rgb = mix(wc, vec3(1.0), clamp(foam * 0.85 + flecks * 0.6 + rip * 0.55, 0.0, 1.0));
           diffuseColor.a = max(max(mix(0.28, 0.97, smoothstep(0.0, 0.55, depth)), foam), min(1.0, mud * 1.2) * mix(0.5, 0.93, smoothstep(0.0, 0.45, depth)));
           // Gel : la glace prend depuis les rivages (et partout en zone froide)
@@ -280,10 +366,28 @@ export class Terrain {
           vec2 wp = vWPos.xz; float tt = uTime;
           vec3 dn = vec3(sin(wp.x * 1.7 + tt * 1.3) * 0.5 + sin(wp.x * 3.1 - wp.y * 2.3 + tt * 2.1) * 0.35, 0.0,
                          cos(wp.y * 1.9 + tt * 1.1) * 0.5 + sin(wp.y * 2.7 + wp.x * 1.3 - tt * 1.7) * 0.35);
-          normal = normalize(normal + (viewMatrix * vec4(dn * 0.09 * uWave * (1.0 - iceM), 0.0)).xyz);`)
+          normal = normalize(normal + (viewMatrix * vec4(dn * 0.09 * uWave * (1.0 - iceM), 0.0)).xyz);
+          #if EAU >= 1
+            vec2 sl = vaguelettes(wp, tt, length(fwidth(wp))) * 0.1 * uWave * (1.0 - iceM) * (1.0 - 0.8 * marais);
+            normal = normalize(normal + (viewMatrix * vec4(sl.x, 0.0, sl.y, 0.0)).xyz);
+          #endif`)
         .replace('#include <opaque_fragment>', `#include <opaque_fragment>
           float fres = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 4.0);
+          #if EAU >= 1
+            // Ciel reflété (dégradé, nuages) ; au niveau 2, la vraie scène reflétée (réflexion plane), troublée par les vagues
+            vec3 nW = (vec4(normal, 0.0) * viewMatrix).xyz;
+            vec3 refl = cielReflet(reflect(normalize(vWPos - cameraPosition), nW), vWPos.xz, uCloudOff, uCloudShadow) * 1.08;
+            float rk = 0.08 + 0.92 * fres;
+            #if EAU >= 2
+              vec4 rp = uReflMat * vec4(vWPos, 1.0);
+              refl = mix(refl, texture2D(uReflTex, rp.xy / rp.w + nW.xz * 0.06).rgb, (1.0 - iceM) * uReflK);
+              rk = mix(rk, 0.3 + 0.7 * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0), uReflK);
+            #endif
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, refl, rk * (0.8 - 0.45 * mud) * (1.0 - min(1.0, foam + rip) * 0.8));
+            fres = rk;
+          #else
           gl_FragColor.rgb = mix(gl_FragColor.rgb, uSky * 1.08, fres * (0.75 - 0.4 * mud)); // l'eau brune reflète moins le ciel
+          #endif
           gl_FragColor.a = max(gl_FragColor.a, fres * 0.9);
           // Reflet du soleil : traînée scintillante sur les vaguelettes
           vec3 Vv = normalize(vViewPosition);
@@ -313,6 +417,49 @@ export class Terrain {
   buildLava() { this.engine.volcano?.build(this.grid); }
 
 
-  update(dt, t) {
+  /** Niveau de l'eau (engine.q.eau) : recompile le shader de la mer ; au niveau 2, la réflexion plane est rendue à chaque image où la caméra
+   *  bouge, sinon une image sur deux (ce qui bouge dans la scène s'y reflète à mi-cadence, brouillé par les vaguelettes : invisible). */
+  update() {
+    const n = this.engine.q.eau ?? 0;
+    if (n !== this.eau) {
+      this.eau = n;
+      if (this.water) { this.water.material.defines.EAU = n; this.water.material.needsUpdate = true; }
+      if (n >= 1 && this.grid && !this.waterUniforms.uShoreTex.value) this.buildShoreTexture();
+      if (n < 2 && this.reflet) { this.reflet.dispose(); this.reflet.geometry.dispose(); this.reflet = null; this.waterUniforms.uReflTex.value = null; }
+    }
+    // de haut et de loin (vue d'archipel), le reflet de la ville ne se voit plus : il s'efface et n'est plus rendu (ciel du niveau 1)
+    const k = this.waterUniforms.uReflK.value = n >= 2 ? 1 - smoothstep(90, 150, this.engine.rig.dist) : 0;
+    if (k > 0 && this.water) {
+      const cam = this.engine.camera; cam.updateMatrixWorld();
+      const vue = _m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      if (this.refletSaute || !this.reflet || !vue.equals(this.refletVue)) { this.refletSaute = false; this.refletVue.copy(vue); this.renderReflet(); }
+      else this.refletSaute = true; // (caméra immobile : le reflet de l'image précédente vaut encore)
+    }
+  }
+
+  /** Réflexion plane (niveau 2) : la scène vue en miroir sous la surface, à REFLET de la définition de l'image, sans l'eau ni ses
+   *  ombres recalculées (Reflector de three.js : caméra miroir et plan de coupe oblique). */
+  renderReflet() {
+    const e = this.engine, r = e.renderer, w = this.water, sz = r.getDrawingBufferSize(_v2), W = Math.max(1, Math.round(sz.x * REFLET)), H = Math.max(1, Math.round(sz.y * REFLET));
+    if (!this.reflet) {
+      this.reflet = new Reflector(new THREE.PlaneGeometry(1, 1), { textureWidth: W, textureHeight: H, multisample: 0 });
+      this.reflet.rotation.x = -Math.PI / 2;
+      this.waterUniforms.uReflTex.value = this.reflet.getRenderTarget().texture;
+    }
+    const R = this.reflet, rt = R.getRenderTarget();
+    if (rt.width !== W || rt.height !== H) rt.setSize(W, H);
+    R.position.y = w.position.y; R.updateMatrixWorld();
+    e.camera.updateMatrixWorld();
+    // ni l'eau, ni la pluie (des traits qui brouillent), ni les petites plantes sans ombre (herbes, fleurs), ni les arbres loin du point visé
+    // (quelques pixels troublés par les vagues) : la végétation faisait 90 % des appels de dessin du reflet
+    const T = e.rig.target, loin = Math.max(30, e.rig.dist * 2.5);
+    const veg = e.vegetation?.group.children.filter(o => !o.castShadow || !o.boundingSphere || Math.hypot(o.boundingSphere.center.x - T.x, o.boundingSphere.center.z - T.z) - o.boundingSphere.radius > loin) || [];
+    const caches = [w, ...['rain', 'snow', 'hail', 'dust'].map(k => e.weather?.[k]?.mesh), ...veg].filter(m => m?.visible);
+    for (const m of caches) m.visible = false;
+    R.onBeforeRender(r, e.scene, e.camera);
+    for (const m of caches) m.visible = true;
+    // la matrice du Reflector va du plan local à la texture : on la ramène au monde (le shader de la mer a la position monde)
+    this.waterUniforms.uReflMat.value.copy(R.material.uniforms.textureMatrix.value).multiply(_m4.copy(R.matrixWorld).invert());
+    this.reflets = (this.reflets || 0) + 1;
   }
 }
