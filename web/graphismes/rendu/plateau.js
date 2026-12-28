@@ -91,7 +91,7 @@ export const MAT_SOL = e.terrain.material;
 export const MAT_BERGE = e.rivers.bankMat, MAT_RIV = e.rivers.waterMat;
 // l'eau des bras de mer : le matériau des rivières du moteur (courant, écume, gel), à la teinte des hauts-fonds de sa mer
 const matBras = MAT_RIV.clone(); matBras.onBeforeCompile = MAT_RIV.onBeforeCompile; matBras.customProgramCacheKey = MAT_RIV.customProgramCacheKey; // (clone() ne les copie pas)
-matBras.transparent = true; matBras.opacity = 0.8;
+matBras.transparent = matBras.depthWrite = true; matBras.opacity = 0.8;
 const GLACE = new THREE.Color(0xeaf3f7);
 const teinterEaux = () => { e.rivers.setTint({ flood: crue, dirty: sale, ice: gel, winter: saison === 0 ? neige : 0 }); matBras.color.copy(e.terrain.waterUniforms.uShallow.value).lerp(GLACE, gel * 0.6); };
 

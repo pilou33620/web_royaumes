@@ -13,6 +13,7 @@ import { makeRng } from './noise.js';
 import { feuillage } from './shared.js'; // les arbres suivent la saison
 
 const _UP = new THREE.Vector3(0, 1, 0);
+const BOX = new THREE.BoxGeometry().toNonIndexed().attributes.position.array; // (±0,5, dans l'ordre de BoxGeometry)
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _c = new THREE.Color();
 
 export const PAL = {
@@ -22,31 +23,51 @@ export const PAL = {
   pink: 0xe2607e, lilac: 0xb48ce0, teal: 0x3fb7a8,
 };
 
+const moules = new Map(), moule = (cle, f) => moules.get(cle) || moules.set(cle, f().attributes.position.array).get(cle);
+
 /** Constructeur de géométrie fusionnée à couleurs par facette. */
 export class Geo {
   constructor() { this.pos = []; this.nor = []; this.col = []; }
   get empty() { return this.pos.length === 0; }
   add(geo, color, t = {}) {
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
-    const s = t.s ?? 1;
-    _m.compose(_p.set(t.x || 0, t.y || 0, t.z || 0), t.q ? _q.copy(t.q) : _q.setFromEuler(_e.set(t.rx || 0, t.ry || 0, t.rz || 0)),
-      _s.set((t.sx ?? 1) * s, (t.sy ?? 1) * s, (t.sz ?? 1) * s));
-    g.applyMatrix4(_m);
-    g.computeVertexNormals();
-    const p = g.attributes.position.array, n = g.attributes.normal.array;
-    for (let i = 0; i < p.length; i += 9) {
-      if (typeof color === 'function') _c.set(color((p[i] + p[i + 3] + p[i + 6]) / 3, (p[i + 1] + p[i + 4] + p[i + 7]) / 3, (p[i + 2] + p[i + 5] + p[i + 8]) / 3, i / 9));
-      else _c.set(color);
-      for (let k = 0; k < 9; k++) { this.pos.push(p[i + k]); this.nor.push(n[i + k]); }
-      for (let k = 0; k < 3; k++) this.col.push(_c.r, _c.g, _c.b);
-    }
+    this.tris(g.attributes.position.array, color, t);
     g.dispose(); geo.dispose?.();
     return this;
   }
-  box(w, h, d, c, t = {}) { const g = new THREE.BoxGeometry(w, h, d); g.translate(0, h / 2, 0); return this.add(g, c, t); }
-  cyl(rt, rb, h, seg, c, t = {}) { const g = new THREE.CylinderGeometry(rt, rb, h, seg); g.translate(0, h / 2, 0); return this.add(g, c, t); }
-  cone(r, h, seg, c, t = {}) { const g = new THREE.ConeGeometry(r, h, seg); g.translate(0, h / 2, 0); return this.add(g, c, t); }
-  ball(r, c, t = {}, detail = 0) { return this.add(new THREE.IcosahedronGeometry(r, detail), c, t); }
+  /** Les triangles p (Float32Array sans index, modifié) posés selon t, à normales de facette : les mêmes calculs et arrondis float32 que
+   *  applyMatrix4 puis computeVertexNormals de three.js, sans leurs objets (l'essentiel du temps d'assemblage des quartiers). */
+  tris(p, color, t) {
+    const s = t.s ?? 1, n = new Float32Array(p.length);
+    _m.compose(_p.set(t.x || 0, t.y || 0, t.z || 0), t.q ? _q.copy(t.q) : _q.setFromEuler(_e.set(t.rx || 0, t.ry || 0, t.rz || 0)),
+      _s.set((t.sx ?? 1) * s, (t.sy ?? 1) * s, (t.sz ?? 1) * s));
+    const e = _m.elements, { pos, nor, col } = this, uni = typeof color !== 'function'; if (uni) _c.set(color); // (une couleur unie : convertie une fois, pas à chaque triangle)
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i], y = p[i + 1], z = p[i + 2];
+      p[i] = e[0] * x + e[4] * y + e[8] * z + e[12]; p[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; p[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+    }
+    for (let i = 0; i < p.length; i += 9) {
+      const bx = p[i + 3], by = p[i + 4], bz = p[i + 5], cx = p[i + 6] - bx, cy = p[i + 7] - by, cz = p[i + 8] - bz, ax = p[i] - bx, ay = p[i + 1] - by, az = p[i + 2] - bz;
+      n[i] = cy * az - cz * ay; n[i + 1] = cz * ax - cx * az; n[i + 2] = cx * ay - cy * ax;
+      const l = 1 / (Math.sqrt(n[i] * n[i] + n[i + 1] * n[i + 1] + n[i + 2] * n[i + 2]) || 1);
+      n[i] *= l; n[i + 1] *= l; n[i + 2] *= l; const nx = n[i], ny = n[i + 1], nz = n[i + 2];
+      if (!uni) _c.set(color((p[i] + p[i + 3] + p[i + 6]) / 3, (p[i + 1] + p[i + 4] + p[i + 7]) / 3, (p[i + 2] + p[i + 5] + p[i + 8]) / 3, i / 9));
+      const { r, g, b } = _c; for (let k = i; k < i + 9; k += 3) { pos.push(p[k], p[k + 1], p[k + 2]); nor.push(nx, ny, nz); col.push(r, g, b); }
+    }
+    return this;
+  }
+  box(w, h, d, c, t = {}) { // (les 36 sommets écrits ici : ceux de BoxGeometry(w, h, d).translate(0, h / 2, 0), mêmes arrondis)
+    const p = new Float32Array(108);
+    for (let i = 0; i < 108; i += 3) { p[i] = BOX[i] * w; p[i + 1] = BOX[i + 1] * h; p[i + 1] += h / 2; p[i + 2] = BOX[i + 2] * d; }
+    return this.tris(p, c, t);
+  }
+  cyl(rt, rb, h, seg, c, t = {}) { // (le cylindre de rayon et de hauteur 1 est gardé, mis à l'échelle : en construire un à chaque arbre coûtait plus que le poser)
+    const T = moule('cyl' + seg + (rt > 0) + (rb > 0), () => new THREE.CylinderGeometry(rt > 0 ? 1 : 0, rb > 0 ? 1 : 0, 1, seg).toNonIndexed()), p = new Float32Array(T.length);
+    for (let i = 0; i < p.length; i += 3) { const haut = T[i + 1] > 0, r = haut ? rt : rb; p[i] = T[i] * r; p[i + 1] = haut ? h : 0; p[i + 2] = T[i + 2] * r; }
+    return this.tris(p, c, t);
+  }
+  cone(r, h, seg, c, t = {}) { return this.cyl(0, r, h, seg, c, t); }
+  ball(r, c, t = {}, detail = 0) { return this.tris(moule('ico' + detail, () => new THREE.IcosahedronGeometry(1, detail)).map(x => x * r), c, t); }
   hexp(r, h, c, t = {}) { return this.cyl(r, r, h, 6, c, t); }
   lathe(pts, seg, c, t = {}) { return this.add(new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), seg), c, t); }
   /** Toit à deux pans, faîtage le long de x. */
@@ -114,7 +135,7 @@ export function fromTris(list) {
 const M = () => ({ body: new Geo(), win: new Geo(), neon: new Geo(), parts: [], emitters: [], height: 0.5, roofs: [] });
 
 /** Style global : 'goudron' (parcelles d'asphalte à liseré orange) ou 'herbe' (bâtiments posés sur le terrain). */
-export const STYLE = { plots: 'herbe', roads: 'goudron', houses: 'moderne', ruelles: 'hexagone' }; // ruelles : une clé de RUELLES (Liaisons.js) // houses : 'moderne' (par défaut : cinq variantes mêlées), une seule variante ('villa', 'cube', 'patio', 'duplex', 'pente') ou 'classique' (toit à deux pans) // roads : 'terre' pour les chemins des époques passées
+export const STYLE = { plots: 'herbe', roads: 'goudron', houses: 'moderne', ruelles: 'hexagone', quartiers: 'normal' }; // quartiers : 'dense' pour des quartiers modernes en îlots serrés (Quartiers.js), à régler avant de poser les quartiers // ruelles : une clé de RUELLES (Liaisons.js) // houses : 'moderne' (par défaut : cinq variantes mêlées), une seule variante ('villa', 'cube', 'patio', 'duplex', 'pente') ou 'classique' (toit à deux pans) // roads : 'terre' pour les chemins des époques passées
 
 /** Socle de parcelle : hexagone d'asphalte + liseré orange lumineux (rien en style « herbe »). */
 function plot(m, r = 0.84) {
@@ -134,8 +155,53 @@ function windows(m, w, h, d, y0, cols, rows, t = {}, both = true) {
     m.win.box(ww, wh, 0.012, 0xffe2a8, { ...t, x: (t.x || 0) + rot(x, d / 2, t.ry).x, y: (t.y || 0) + y, z: (t.z || 0) + rot(x, d / 2, t.ry).z, ry: t.ry || 0 });
     if (both) m.win.box(ww, wh, 0.012, 0xffe2a8, { ...t, x: (t.x || 0) + rot(x, -d / 2, t.ry).x, y: (t.y || 0) + y, z: (t.z || 0) + rot(x, -d / 2, t.ry).z, ry: t.ry || 0 });
   }
+  // de près : un appui filant sous chaque rang (niveau 1) ; un linteau au-dessus, des tableaux de part et d'autre de chaque colonne (niveau 2),
+  // plus saillants que les vitres (0,006) : les fenêtres en creux
+  const a = det(m, 1).body, b = det(m, 2).body, L = w - w / cols + ww + 0.012, e = Math.min(0.004, ww * 0.15), y1 = y0 + 0.3 * h / rows, y2 = y0 + (rows - 0.7) * h / rows + wh;
+  const P = (g, bw, bh, bd, lx, lz, y) => { const o = rot(lx, lz, t.ry); g.box(bw, bh, bd, ENCADR, { x: (t.x || 0) + o.x, y: (t.y || 0) + y, z: (t.z || 0) + o.z, ry: t.ry || 0 }); };
+  for (const s of both ? [1, -1] : [1]) {
+    for (let r = 0; r < rows; r++) { const y = y0 + (r + 0.3) * h / rows; P(a, L, 0.004, 0.024, 0, s * d / 2, y - 0.004); P(b, L, 0.003, 0.02, 0, s * d / 2, y + wh); }
+    for (let c = 0; c < cols; c++) for (const k of [-1, 1]) P(b, e, y2 - y1, 0.02, -w / 2 + (c + 0.5) * w / cols + k * (ww + e) / 2, s * d / 2, y1);
+  }
 }
 function rot(x, z, a = 0) { const c = Math.cos(a), s = Math.sin(a); return { x: x * c + z * s, z: -x * s + z * c }; }
+
+// ── Détails de près (niveau de détail) ────────────────────────
+// Ce qui ne se lit que de près (appuis, linteaux et tableaux des fenêtres, corniches, trumeaux, balcons, édicules et équipements des toits,
+// portes et vitrines) va dans deux couches à part : m.d1 (détails moyens) et m.d2 (complets), { body, win }. Buildings les ajoute au modèle
+// selon la qualité (details : 0 rien, 1 la couche 1, 2 les deux) et ne les montre que sur les cases proches de la caméra (Buildings.detailler).
+// Le modèle lui-même ne change pas : ni ses triangles, ni ses tirages (ces détails ne tirent jamais le rng).
+/** La couche de détails n (1 ou 2) du modèle m. */
+export const det = (m, n) => (m['d' + n] ||= { body: new Geo(), win: new Geo() });
+const ENCADR = 0xdedad2; // appuis, linteaux, corniches : une pierre claire, lisible sur les enduits de couleur comme sur le blanc
+/** Un pavé w × h × d dans le repère t ({ x, y, z, ry } : le milieu de la base d'un bloc), décalé de (lx, lz), à la hauteur y. */
+const pave = (g, t, w, h, d, c, lx = 0, lz = 0, y = 0) => { const o = rot(lx, lz, t.ry || 0); g.box(w, h, d, c, { x: t.x + o.x, y: t.y + y, z: t.z + o.z, ry: t.ry || 0 }); };
+/** Des trumeaux (meneaux) verticaux tous les ~pas sur les faces d'un bloc w × d (4 faces ; 2 : avant et arrière ; 1 : l'avant, +z), de y0 à y1 :
+ *  ils coupent les bandeaux vitrés en fenêtres, mises en creux par leur saillie (e : la saillie au-delà du mur). */
+export function trumeaux(g, t, w, d, y0, y1, c, pas = 0.03, faces = 4, e = 0.005) {
+  const n = Math.max(1, Math.round(w / pas)), k = Math.max(1, Math.round(d / pas));
+  for (let i = 0; i <= n; i++) for (const s of faces > 1 ? [-1, 1] : [1]) pave(g, t, 0.004, y1 - y0, 2 * e, c, -w / 2 + i * w / n, s * d / 2, y0);
+  if (faces === 4) for (let i = 1; i < k; i++) for (const s of [-1, 1]) pave(g, t, 2 * e, y1 - y0, 0.004, c, s * w / 2, -d / 2 + i * d / k, y0);
+}
+/** Un balcon de largeur L devant la face +z (lz : la face) à la hauteur y : dalle, garde-corps vitré, main courante. */
+function balcon(g, t, L, lx, lz, y, c = 0xeceae6) {
+  pave(g, t, L, 0.005, 0.028, c, lx, lz + 0.014, y); pave(g, t, L, 0.016, 0.002, 0xb4d2de, lx, lz + 0.027, y + 0.005);
+  pave(g, t, L + 0.002, 0.003, 0.004, 0x5a5f68, lx, lz + 0.027, y + 0.021); for (const s of [-1, 1]) pave(g, t, 0.003, 0.016, 0.026, 0x5a5f68, lx + s * L / 2, lz + 0.014, y + 0.005);
+}
+/** Les détails d'un toit plat (rf de m.roofs) : un édicule d'escalier (niveau 1) ; un groupe de ventilation, deux ventilations et un
+ *  garde-corps de sécurité (niveau 2). Leur place est tirée de la position du toit, pas du rng. */
+function toitDetails(m, rf) {
+  const t = { x: rf.x, y: rf.y, z: rf.z, ry: rf.ry }, k = rf.small ? 0.7 : 1, u = Math.abs(Math.sin(rf.x * 12.99 + rf.z * 78.23) * 43758.5) % 1, sx = u < 0.5 ? -1 : 1;
+  if (rf.w < 0.1 || rf.d < 0.1) return; // (pas sur les petits toits : ils ont déjà leurs clims)
+  const a = det(m, 1).body, b = det(m, 2).body, ex = sx * Math.max(0, rf.w / 2 - 0.04 * k), ez = Math.max(0, rf.d / 2 - 0.035 * k);
+  pave(a, t, 0.05 * k, 0.042 * k, 0.045 * k, 0xe4e1e8, ex, ez); pave(a, t, 0.058 * k, 0.006, 0.053 * k, 0x8a8f99, ex, ez, 0.042 * k); pave(a, t, 0.016 * k, 0.03 * k, 0.003, 0x4a4f58, ex, ez + 0.0235 * k); // l'édicule, sa dalle, sa porte
+  const gx = -sx * rf.w * 0.22, gz = -rf.d * 0.25;
+  pave(b, t, 0.05, 0.022, 0.032, 0xd2d6dc, gx, gz); for (let i = 0; i < 3; i++) pave(b, t, 0.052, 0.002, 0.034, 0x8a8f99, gx, gz, 0.005 + i * 0.006); // un groupe de ventilation à ailettes
+  const o = rot(gx, gz, rf.ry); b.cyl(0.011, 0.011, 0.003, 8, 0x3d3a44, { x: rf.x + o.x, y: rf.y + 0.022, z: rf.z + o.z }); // son ventilateur
+  for (const lx of [0.1, 0.2]) { const p = rot(sx * rf.w * lx, rf.d * 0.3, rf.ry); b.cyl(0.004, 0.004, 0.024, 5, 0x9da2ac, { x: rf.x + p.x, y: rf.y, z: rf.z + p.z }); b.cyl(0.008, 0.004, 0.005, 5, 0x9da2ac, { x: rf.x + p.x, y: rf.y + 0.024, z: rf.z + p.z }); } // ventilations
+  const W = rf.w - 0.012, D = rf.d - 0.012; // le garde-corps : main courante tout autour, poteaux aux coins
+  for (const s of [-1, 1]) { pave(b, t, W, 0.003, 0.003, 0xc8ccd4, 0, s * D / 2, 0.022); pave(b, t, 0.003, 0.003, D, 0xc8ccd4, s * W / 2, 0, 0.022); for (const r of [-1, 1]) pave(b, t, 0.003, 0.022, 0.003, 0xc8ccd4, s * W / 2, r * D / 2); }
+}
 
 // ── Ville ─────────────────────────────────────────────────────
 /** Maison moderne, dans l'esprit des immeubles (volumes blancs, toits plats, bandeau de couleur, grandes baies) :
@@ -259,7 +325,7 @@ function immeuble(m, x, z, ry, rng, y, kind, hk = 1) {
     const hh = h / 3;
     for (let i = 0; i < 3; i++) {
       const di = d * (1 - i * 0.22), zo = -(d - di) / 2;
-      B(m.body, w, hh, di, blanc, 0, zo, i * hh); B(m.body, w + 0.012, 0.012, di + 0.012, i === 2 ? accent : ACRO, 0, zo, (i + 1) * hh - 0.012);
+      B(m.body, w, hh, di, blanc, 0, zo, i * hh); B(m.body, w + 0.012, 0.012, di + 0.012, i === 2 ? accent : ACRO, 0, zo, (i + 1) * hh - 0.009); // (un rien au-dessus du toit : à la même hauteur, ils scintillaient ; de même plus bas)
       if (i) { const f = d * (0.5 - 0.22 * i); B(m.body, w * 0.9, 0.008, d * 0.16, 0x8fb63c, 0, f + d * 0.11, i * hh); B(m.body, w, 0.02, 0.004, VERRE, 0, f + d * 0.22 - 0.004, i * hh); } // terrasse plantée, garde-corps
       fen(0, zo, i * hh, w, hh, di, 3, Math.max(1, Math.round(floors / 3)));
     }
@@ -268,13 +334,14 @@ function immeuble(m, x, z, ry, rng, y, kind, hk = 1) {
     toit(0, -d * 0.22, h, w, d * 0.56);
   } else if (kind === 2) {                                                                    // tour vitrée
     B(m.body, w, h, d, 0xbcd8ea, 0, 0, 0);
-    for (let f = 1; f <= floors; f++) B(m.body, w + 0.016, 0.008, d + 0.016, PAL.white, 0, 0, f * h / floors - 0.008);
+    for (let f = 1; f <= floors; f++) B(m.body, w + 0.016, 0.008, d + 0.016, PAL.white, 0, 0, f * h / floors - 0.005);
     for (const [cx, cz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) B(m.body, 0.014, h, 0.014, PAL.white, cx * w / 2, cz * d / 2, 0);
     for (let f = 0; f < floors; f++) B(m.win, w + 0.004, 0.028, d + 0.004, 0xfff0c8, 0, 0, (f + 0.35) * h / floors);
     B(m.body, w * 0.8, 0.006, d * 0.8, 0x8fb63c, 0, 0, h); B(m.body, w * 0.5, 0.008, 0.07, accent, 0, d / 2 + 0.035, 0.075);                 // toit végétalisé, auvent
     B(m.neon, w * 0.34, 0.022, 0.006, accent, 0, d / 2 + 0.011, h - 0.045); B(m.body, 0.012, h + 0.03, 0.03, accent, w / 2 + 0.006, d * 0.3, 0);            // enseigne lumineuse, lame de couleur
     B(m.win, w * 0.5, 0.06, 0.008, 0xcfeaf2, 0, d / 2 + 0.003, 0);
     toit(0, 0, h + 0.006, w * 0.7, d * 0.7, true);
+    trumeaux(det(m, 2).body, { x, y, z, ry }, w, d, 0, h, PAL.white, 0.035); // de près : les meneaux blancs entre les dalles
   } else if (kind === 3) {                                                                    // terre cuite à loggias
     const brique = rng.pick([0xd9a27a, 0xcf9470, 0xe0b088]);
     B(m.body, w, h, d, brique, 0, 0, 0); B(m.body, w + 0.01, 0.07, d + 0.01, PAL.white, 0, 0, 0); B(m.body, w + 0.012, 0.02, d + 0.012, PAL.white, 0, 0, h);
@@ -289,12 +356,13 @@ function immeuble(m, x, z, ry, rng, y, kind, hk = 1) {
     B(m.win, w * 0.24, 0.055, 0.008, 0xcfeaf2, w * 0.2, d / 2 + 0.008, 0); B(m.body, 0.006, h, 0.006, 0xb8bcc6, -w / 2 - 0.003, -d / 2 + 0.02, 0);
     toit(0, 0, h + 0.02, w, d);
   } else if (kind === 4) {                                                                    // plots jumeaux
-    B(m.body, w * 1.06, 0.09, d * 1.06, ACRO, 0, 0, 0); B(m.body, w * 1.06 + 0.008, 0.014, d * 1.06 + 0.008, accent, 0, 0, 0.076);
+    B(m.body, w * 1.06, 0.09, d * 1.06, ACRO, 0, 0, 0); B(m.body, w * 1.06 + 0.008, 0.014, d * 1.06 + 0.008, accent, 0, 0, 0.079);
     [[-0.29, h, blanc], [0.29, h * 0.72, 0xeef0f4]].forEach(([lx, th, c]) => {
       const tw = w * 0.42, fl = Math.round(th * 9);
       B(m.body, tw, th - 0.09, d * 0.9, c, w * lx, 0, 0.09); B(m.body, tw + 0.012, 0.02, d * 0.9 + 0.012, ACRO, w * lx, 0, th);
       for (let f = 2; f < fl; f += 2) B(m.body, tw + 0.016, 0.01, d * 0.9 + 0.016, accent, w * lx, 0, f * th / fl);
       fen(w * lx, 0, 0.09, tw, th - 0.09, d * 0.9, 2, Math.max(1, fl - 1)); toit(w * lx, 0, th + 0.02, tw, d * 0.9, true);
+      const n = Math.max(1, fl - 1); for (let r = 1; r < n; r += 2) balcon(det(m, 2).body, { x, y, z, ry }, tw * 0.8, w * lx, d * 0.45, 0.09 + (r + 0.3) * (th - 0.09) / n - 0.005); // de près : des balcons devant les portes-fenêtres
     });
     B(m.win, w * 0.9, 0.045, 0.008, 0xcfeaf2, 0, d * 0.53 + 0.003, 0.015); for (const k of [-1, 0, 1]) B(m.body, w * 0.22, 0.006, 0.03, k ? accent : PAL.white, w * 0.3 * k, d * 0.53 + 0.018, 0.066); // vitrines et stores du socle
     B(m.body, w * 0.2, 0.03, d * 0.4, VERRE, 0, 0, h * 0.45); B(m.win, w * 0.2 + 0.002, 0.014, d * 0.4 + 0.004, 0xfff0c8, 0, 0, h * 0.45 + 0.008); // passerelle vitrée
@@ -325,6 +393,15 @@ function tour(m, x, z, y, rng, w = 0.26 + rng() * 0.08, h = 1.1 + rng() * 1.0) {
   for (let k = 0; k < Math.round(h * 7); k++) {
     m.win.box(w + 0.006, 0.035, w + 0.006, 0xfff0c8, { x, y: y + 0.08 + k * (h - 0.1) / Math.round(h * 7), z });
   }
+  // de près : corniche du fût, vitrines du rez-de-chaussée sur leur soubassement, porte et marquise du hall (niveau 1) ;
+  // meneaux des vitrines et des étages sur les quatre faces (niveau 2)
+  const t = { x, y, z, ry: 0 }, a = det(m, 1), b = det(m, 2).body, L = w * 0.8, n = Math.round(L / 0.025);
+  pave(a.body, t, w + 0.016, 0.01, w + 0.016, 0xe4e8ee, 0, 0, h - 0.01);
+  for (let k = 0; k < 4; k++) { const f = { x, y, z, ry: k * Math.PI / 2 };
+    pave(a.win, f, L, 0.04, 0.004, 0xfff0c8, 0, w / 2 + 0.002, 0.008); pave(a.body, f, L + 0.006, 0.008, 0.008, 0x4a4f58, 0, w / 2 + 0.003);
+    for (let i = 1; i < n; i++) pave(b, f, 0.003, 0.04, 0.008, 0x4a4f58, -L / 2 + i * L / n, w / 2 + 0.003, 0.008); }
+  pave(a.body, t, 0.03, 0.046, 0.008, 0x3d3a44, 0, w / 2 + 0.005); pave(a.body, t, w * 0.5, 0.005, 0.045, 0x4a4f58, 0, w / 2 + 0.022, 0.054);
+  trumeaux(b, t, w, w, 0.1, h, glassy ? 0xeef4f8 : 0xd6dae2);
 }
 
 /** Un gratte-ciel (MODELS.gratteciel) de côté w et de hauteur h0 (± 15 %) en (x, z). */
@@ -778,6 +855,7 @@ function roofProps(m, rf, rng) {
     else m.body.box(0.07, 0.006, 0.05, PAL.panel, { x, y: rf.y + 0.012, z, ry: rf.ry, rx: 0.3 });
   }
   if (rng() < 0.5) { const [x, z] = R(rf.w * 0.3, -rf.d * 0.3); m.body.cyl(0.003, 0.004, 0.12, 3, METAL, { x, y: rf.y, z }); }
+  toitDetails(m, rf);
 }
 /** Rambarde circulaire (poteaux + main courante). */
 function railing(g, x, y, z, r, c, n = 14, h = 0.035) {
@@ -1540,7 +1618,7 @@ for (const k of Object.keys(ANIM)) {
 
 // ── Véhicules (géométries simples, à instancier) ─────────────
 export function vehicleGeo(kind, rng = makeRng(kind)) {
-  const g = new Geo(), win = new Geo();
+  const g = new Geo(), win = new Geo(); let camion = false;
   const D = 0x2a2730, DK = 0x1e1c22, YEL = 0xf2c94c, GLASS = 0xcfe6f2, HEAD = 0xfff2c0, TAIL = 0xff3030, SILVER = 0xb8bcc6;
   const shade = (c, k) => new THREE.Color(c).multiplyScalar(k).getHex();
   /** Bogie : longerons latéraux, ressorts, 2 essieux à 4 roues avec moyeux. */
@@ -1558,6 +1636,27 @@ export function vehicleGeo(kind, rng = makeRng(kind)) {
     g.seg([x, y0 + 0.05, z0], [x, y0 + 0.05, z1], 0.0025, c);
     for (let z = z0; z <= z1 + 1e-6; z += (z1 - z0) / 5) g.seg([x, y0, z], [x, y0 + 0.05, z], 0.002, c);
   };
+  if (kind === 'vapeur') { // la locomotive des débuts du chemin de fer (vers 1830) : chaudière couchée, haute cheminée, dôme, abri du mécanicien, grandes roues rouges
+    const VERT = 0x2a4a36, LAITON = 0xc8a040;
+    g.box(0.13, 0.02, 0.46, D, { y: 0.03 });
+    for (const z of [-0.15, 0, 0.15]) for (const sx of [-1, 1]) { g.cyl(0.044, 0.044, 0.012, 12, 0x8a2a2a, { x: sx * 0.074, y: 0.044, z, rz: Math.PI / 2 }); g.cyl(0.01, 0.01, 0.014, 6, LAITON, { x: sx * 0.076, y: 0.044, z, rz: Math.PI / 2 }); }
+    g.cyl(0.052, 0.052, 0.3, 12, VERT, { y: 0.1, z: -0.09, rx: Math.PI / 2 });              // chaudière
+    for (const z of [-0.04, 0.08, 0.19]) g.cyl(0.054, 0.054, 0.008, 12, LAITON, { y: 0.1, z, rx: Math.PI / 2 }); // cerclages
+    g.ball(0.026, LAITON, { y: 0.15, z: 0.02 });                                              // dôme
+    g.cyl(0.014, 0.018, 0.1, 8, DK, { y: 0.14, z: 0.17 }); g.cyl(0.03, 0.016, 0.03, 8, DK, { y: 0.24, z: 0.17 }); // cheminée
+    g.box(0.13, 0.11, 0.1, VERT, { y: 0.04, z: -0.17 }); g.box(0.15, 0.012, 0.13, DK, { y: 0.15, z: -0.17 }); // abri
+    win.box(0.132, 0.03, 0.06, HEAD, { y: 0.1, z: -0.17 });
+    g.box(0.15, 0.02, 0.02, 0xb83a30, { y: 0.04, z: 0.235 }); for (const sx of [-1, 1]) g.cyl(0.008, 0.008, 0.02, 6, D, { x: sx * 0.05, y: 0.05, z: 0.24, rx: Math.PI / 2 }); // traverse et tampons
+    return { body: g.build(), win: win.build() };
+  }
+  if (kind === 'voiture') { // une voiture de voyageurs des débuts : caisses de diligence sur un châssis, galerie de bagages sur le toit
+    const col = rng.pick([0x3a5a8a, 0x8a3a3a, 0x3a6a4a, 0x6a4a2a]);
+    g.box(0.13, 0.02, 0.44, D, { y: 0.03 });
+    for (const z of [-0.13, 0.13]) for (const sx of [-1, 1]) g.cyl(0.034, 0.034, 0.01, 10, DK, { x: sx * 0.07, y: 0.034, z, rz: Math.PI / 2 });
+    for (const z of [-0.13, 0, 0.13]) { g.box(0.13, 0.1, 0.12, col, { y: 0.05, z }); g.box(0.135, 0.012, 0.125, 0xd8c890, { y: 0.1, z }); win.box(0.134, 0.034, 0.07, 0xfff0c8, { y: 0.09, z }); }
+    g.box(0.14, 0.012, 0.43, DK, { y: 0.15 }); for (let k = 0; k < 4; k++) g.box(0.05, 0.03, 0.06, [0x8a6a42, 0xd8c9a0][k % 2], { x: (k % 2 - 0.5) * 0.05, y: 0.162, z: -0.15 + k * 0.1 }); // bagages
+    return { body: g.build(), win: win.build() };
+  }
   if (kind === 'loco') {
     const RED = 0xd8433a, RD = 0xb83a30;
     bogie(-0.14); bogie(0.14); coupler(-0.25); coupler(0.25);
@@ -1612,7 +1711,7 @@ export function vehicleGeo(kind, rng = makeRng(kind)) {
     }
   } else if (kind === 'van') {
     const col = rng.pick([0xf5f2ed, 0x3a6fd8, 0xe0503a, 0xf2b033, 0x3fa86b, 0x2f2b36, 0xc8ccd4]);
-    const type = rng.pick(['car', 'car', 'van', 'truck']);
+    const type = rng.pick(['car', 'car', 'van', 'truck']); camion = type === 'truck';
     const wheel = (x, z) => { g.cyl(0.018, 0.018, 0.014, 8, DK, { x, y: 0.018, z, rz: Math.PI / 2 }); g.cyl(0.008, 0.008, 0.016, 6, SILVER, { x, y: 0.018, z, rz: Math.PI / 2 }); };
     for (const [x, z] of [[-0.046, -0.055], [0.046, -0.055], [-0.046, 0.055], [0.046, 0.055]]) wheel(x, z);
     if (type === 'truck') {
@@ -1629,6 +1728,20 @@ export function vehicleGeo(kind, rng = makeRng(kind)) {
     g.box(0.094, 0.01, 0.006, 0x8a8f99, { y: 0.02, z: 0.088 }); g.box(0.094, 0.01, 0.006, 0x8a8f99, { y: 0.02, z: -0.088 }); // pare-chocs
     win.box(0.018, 0.01, 0.004, HEAD, { x: -0.03, y: 0.035, z: 0.089 }); win.box(0.018, 0.01, 0.004, HEAD, { x: 0.03, y: 0.035, z: 0.089 });
     win.box(0.018, 0.01, 0.004, TAIL, { x: -0.03, y: 0.035, z: -0.089 }); win.box(0.018, 0.01, 0.004, TAIL, { x: 0.03, y: 0.035, z: -0.089 });
+  } else if (kind === 'ambulance' || kind === 'pompiers') { // les secours : une ambulance blanche à croix rouge, un camion de pompiers et son échelle
+    const feu = kind === 'pompiers', L = feu ? 0.25 : 0.19, z1 = L / 2, col = feu ? 0xd8302a : 0xf8f8f5;
+    for (const x of [-0.046, 0.046]) for (const z of [-z1 + 0.035, z1 - 0.035]) { g.cyl(0.018, 0.018, 0.014, 8, DK, { x, y: 0.018, z, rz: Math.PI / 2 }); g.cyl(0.008, 0.008, 0.016, 6, SILVER, { x, y: 0.018, z, rz: Math.PI / 2 }); }
+    g.box(0.092, feu ? 0.07 : 0.085, L, col, { y: 0.018 }); g.box(0.094, 0.012, L * 0.98, feu ? 0xf4f4f0 : 0xd8302a, { y: 0.045 }); win.box(0.08, 0.03, 0.004, GLASS, { y: 0.062, z: z1 + 0.001 }); win.box(0.094, 0.022, 0.035, GLASS, { y: 0.064, z: z1 - 0.03 });
+    if (feu) { for (const x of [-0.016, 0.016]) g.box(0.005, 0.006, 0.2, 0xd8dce2, { x, y: 0.1, z: -0.02 }); for (let i = 0; i < 7; i++) g.box(0.03, 0.005, 0.005, 0xd8dce2, { y: 0.1, z: -0.11 + i * 0.03 }); }
+    else { g.box(0.014, 0.002, 0.044, 0xd8302a, { y: 0.103, z: -0.03 }); g.box(0.044, 0.002, 0.014, 0xd8302a, { y: 0.1032, z: -0.03 }); }
+    for (const x of [-0.03, 0.03]) { win.box(0.018, 0.01, 0.004, HEAD, { x, y: 0.032, z: z1 + 0.001 }); win.box(0.018, 0.01, 0.004, TAIL, { x, y: 0.032, z: -z1 - 0.001 }); }
+  } else if (kind === 'bus') { // autobus : caisse longue, bandeau vitré tout du long, toit clair
+    const col = rng.pick([0x3a6fd8, 0xe0503a, 0x3fa86b, 0xf2b033]);
+    for (const x of [-0.046, 0.046]) for (const z of [-0.11, 0.11]) { g.cyl(0.018, 0.018, 0.014, 8, DK, { x, y: 0.018, z, rz: Math.PI / 2 }); g.cyl(0.008, 0.008, 0.016, 6, SILVER, { x, y: 0.018, z, rz: Math.PI / 2 }); }
+    g.box(0.092, 0.085, 0.3, col, { y: 0.016 }); g.box(0.086, 0.008, 0.28, 0xe8e4dc, { y: 0.101 });
+    win.box(0.094, 0.028, 0.26, GLASS, { y: 0.068, z: -0.01 }); win.box(0.08, 0.034, 0.004, GLASS, { y: 0.064, z: 0.151 });
+    win.box(0.018, 0.01, 0.004, HEAD, { x: -0.03, y: 0.032, z: 0.152 }); win.box(0.018, 0.01, 0.004, HEAD, { x: 0.03, y: 0.032, z: 0.152 });
+    win.box(0.018, 0.01, 0.004, TAIL, { x: -0.03, y: 0.032, z: -0.152 }); win.box(0.018, 0.01, 0.004, TAIL, { x: 0.03, y: 0.032, z: -0.152 });
   } else if (kind === 'cargo') {
     const hull = new THREE.CylinderGeometry(0.2, 0.2, 1.5, 6, 1); hull.rotateX(Math.PI / 2); hull.scale(1, 0.45, 1);
     g.add(hull, (x, y) => (y < -0.04 ? 0xb8323a : y < -0.02 ? 0xf4efe6 : 0x2f3a55), { y: 0.03 });
@@ -1687,7 +1800,7 @@ export function vehicleGeo(kind, rng = makeRng(kind)) {
     for (let k = 0; k < 6; k++) g.box(0.004, 0.012, 0.004, 0x2a2730, { x: Math.cos(k) * 0.081, y: 0.8 + k * 0.01, z: Math.sin(k) * 0.081 });
     for (let k = 0; k < 4; k++) g.box(0.01, 0.14, 0.09, 0x3d3a44, { rx: 0, ry: k * Math.PI / 2, x: Math.sin(k * Math.PI / 2) * 0.1, z: Math.cos(k * Math.PI / 2) * 0.1 });
   }
-  return { body: g.build(), win: win.empty ? null : win.build() };
+  return { body: g.build(), win: win.empty ? null : win.build(), camion };
 }
 
 // Les aides de modelage et d'animation, pour les modèles d'époque écrits ailleurs (Empire.js)

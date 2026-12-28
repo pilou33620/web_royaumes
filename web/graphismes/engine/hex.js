@@ -135,3 +135,8 @@ export function routeLiee(a, b) {
   const lim = Math.min(a.i, b.i);
   return !a.n.some(m => m && m.road && m.i < lim && m.n.includes(b) && Math.abs(m.h - a.h) <= 0.3 && Math.abs(m.h - b.h) <= 0.3);
 }
+
+/** Un viaduc sur la rivière de la case c : les axes k (du côté k au côté k + 3) dont les deux bouts sont de la terre où mener une route. */
+export const axesPont = (c, fleuve = (v) => v.river) => [0, 1, 2].filter(k => [c.n[k], c.n[k + 3]].every(v => v && v.h >= 0 && v.h <= 0.5 && !v.mont && !fleuve(v) && v.owner === c.owner));
+/** Celui de ces axes où arrivent le plus de routes (poids(k) : ce qu'il y a du côté k), -1 s'il n'y en a pas. */
+export const axePont = (axes, poids) => axes.reduce((m, k) => (m < 0 || poids(k) + poids(k + 3) > poids(m) + poids(m + 3) ? k : m), -1);

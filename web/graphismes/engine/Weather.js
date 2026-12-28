@@ -3,11 +3,11 @@
 //  gel, tempête de sable, canicule.
 //  Effets : ombres de nuages, gouttes + éclaboussures + ronds dans l'eau, flaques, crue,
 //  grêlons qui rebondissent, feuilles emportées, moutons sur la mer, neige/grêle au sol,
-//  givre et eau qui gèle, sécheresse et ondulation de chaleur, poussière de sable,
+//  givre et eau qui gèle, herbe un peu jaunie par la canicule, poussière de sable,
 //  éclairs (nuages illuminés), arc-en-ciel après la pluie, aurores boréales la nuit.
 // ─────────────────────────────────────────────────────────────
 import * as THREE from '../three/three.module.js';
-import { U, NOISE_GLSL } from './shared.js';
+import { U, CHALEUR, NOISE_GLSL } from './shared.js';
 import { clamp } from './noise.js';
 
 const W0 = { cloud: 0.12, fog: 0.04, rain: 0, snow: 0, storm: 0, hail: 0, dust: 0, heat: 0, frost: 0, leaves: 0, wind: 0, temp: 0 };
@@ -32,15 +32,15 @@ function fallMaterial(kind) {
   const isPts = kind !== 'line';
   return new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uColor: { value: new THREE.Color(1, 1, 1) }, uOpacity: { value: 0 }, uScale: { value: 500 }, uSize: { value: 0.07 } }]),
-    vertexShader: `uniform float uScale, uSize;
+    vertexShader: `uniform float uScale, uSize; varying float vA;
       #include <fog_pars_vertex>
-      void main(){ vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;
+      void main(){ vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition; vA = ${isPts ? '1.0' : 'float(1 - gl_VertexID % 2)'}; // (un trait s'efface vers le haut)
         ${isPts ? 'gl_PointSize = clamp(uSize * uScale / -mvPosition.z, 1.5, 14.0);' : ''}
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform vec3 uColor; uniform float uOpacity;
+    fragmentShader: `uniform vec3 uColor; uniform float uOpacity; varying float vA;
       #include <fog_pars_fragment>
-      void main(){ float a = uOpacity;
+      void main(){ float a = uOpacity * vA;
         ${isPts ? 'float d = length(gl_PointCoord - 0.5); a *= smoothstep(0.5, 0.2, d);' : ''}
         if (a < 0.01) discard;
         gl_FragColor = vec4(uColor, a);
@@ -188,11 +188,11 @@ export class Weather {
     else U.uSnow.value = Math.max(0, U.uSnow.value - dt * melt);
     const wetting = Math.max(s.rain, s.hail * 0.6);
     U.uWet.value = clamp(U.uWet.value + (wetting > 0.3 ? dt * 0.2 * wetting : -dt * (0.04 + s.heat * 0.08)), 0, 1);
-    U.uDry.value = clamp(U.uDry.value + (s.heat > 0.5 ? dt * 0.03 : -dt * (0.015 + s.rain * 0.06)), 0, 1);
+    U.uDry.value = s.heat > 0.5 ? Math.min(CHALEUR, U.uDry.value + dt * 0.03) : Math.max(0, U.uDry.value - dt * (0.015 + s.rain * 0.06));
     const frostT = Math.max(s.frost, s.snow * 0.45);
     U.uFrost.value += (frostT - U.uFrost.value) * (1 - Math.exp(-dt * 0.12));
     s.ice += (Math.max(s.frost, s.snow * 0.75) - s.ice) * (1 - Math.exp(-dt * 0.08));
-    const levelT = s.rain > 0.5 ? 0.24 * s.rain : s.heat > 0.5 ? -0.09 : 0;
+    const levelT = s.rain > 0.5 ? 0.24 * s.rain : s.heat > 0.5 ? -0.09 * CHALEUR : 0;
     s.level += clamp(levelT - s.level, -dt * 0.01, dt * 0.008);
     e.waterLevel = s.level;
     if (e.terrain?.water) e.terrain.water.position.y = s.level;
@@ -238,7 +238,7 @@ export class Weather {
         const sx = R.seed[i * 3], sz = R.seed[i * 3 + 2];
         const y = wrap(R.seed[i * 3 + 1] * H - t * sp * (0.9 + sx * 0.2), H);
         const x = cx + wrap(sx * L2 + (H - y) * wx * slant / sp, L2) - B, z = cz + wrap(sz * L2 + (H - y) * wz * slant / sp, L2) - B;
-        const L = 0.45;
+        const L = 0.34;
         R.pos.set([x, y, z, x - wx * slant / sp * L, y + L, z - wz * slant / sp * L], i * 6);
       }
       R.done();
@@ -304,8 +304,8 @@ export class Weather {
     this.rainbowT = Math.max(0, this.rainbowT - dt);
     const rbT = this.rainbowT > 0 && night < 0.35 && s.cloud < 0.65 ? 1 : 0;
     s.rainbow += (rbT - s.rainbow) * (1 - Math.exp(-dt * 0.5));
-    this.rbU.uAlpha.value = s.rainbow;
-    this.rainbowMesh.visible = s.rainbow > 0.01;
+    this.rbU.uAlpha.value = s.rainbow * THREE.MathUtils.smoothstep(rig.dist, 16, 28); // (de près, il se dessinerait sur la ville)
+    this.rainbowMesh.visible = this.rbU.uAlpha.value > 0.01;
     // ── Aurores : nuits claires
     const auT = this.aurora && night > 0.55 && s.cloud < 0.45 && s.dust < 0.3 ? 1 : 0;
     s.aurora += (auT - s.aurora) * (1 - Math.exp(-dt * 0.4));

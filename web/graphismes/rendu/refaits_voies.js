@@ -60,7 +60,7 @@ export const flaqueRefaite = () => geoDe(g => { g.cyl(1, 1, 0.002, 12, 0xffffff)
 /** L'empreinte ronde des traces de boue (rayon 1, étirée par instance). */
 export const disqueRefait = () => geoDe(g => g.cyl(1, 1, 0.002, 12, 0xffffff));
 /** L'eau des flaques : celle des rivières du moteur (Rivers.js : lisse, opaque), troublée d'un tiers par la terre de la route. */
-export const matFlaque = () => patchSurface(new THREE.MeshStandardMaterial({ color: 0x5f9cb1, roughness: 0.18, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), { snow: false });
+export const matFlaque = () => patchSurface(new THREE.MeshStandardMaterial({ color: 0x5f9cb1, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), { snow: false });
 
 // ------------------------------------------------------------------ écume (eau.js) : les particules « foam » du moteur, comme ses sillages (Vehicles.js)
 /** Une tache d'écume de rayon r en (x, y, z) du monde ; P : les particules du moteur (moteur.particles). */

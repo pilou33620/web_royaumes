@@ -8,7 +8,7 @@ import { CATALOG } from './Buildings.js';
 
 const WARM = new THREE.Color(1.0, 0.68, 0.36);
 const POOL = {
-  ville: { r: 0.85, c: WARM, k: 0.75 }, industrie: { r: 0.85, c: new THREE.Color(1.0, 0.6, 0.3), k: 0.8 },
+  ville: { r: 0.85, c: WARM, k: 0.4 }, industrie: { r: 0.85, c: new THREE.Color(1.0, 0.6, 0.3), k: 0.42 },
   science: { r: 0.8, c: new THREE.Color(0.6, 0.85, 1.0), k: 0.6 }, energie: { r: 0.75, c: new THREE.Color(1.0, 0.7, 0.45), k: 0.5 },
   agri: { r: 0.7, c: WARM, k: 0.35 },
 };
@@ -45,10 +45,10 @@ export class LightPools {
     this.dirty = false;
     if (this.mesh) { this.e.scene.remove(this.mesh); this.mesh.dispose(); this.mesh = null; }
     const src = [...this.extra];
-    for (const l of this.e.roads?.lamps || []) src.push({ x: l.x + Math.sin(l.ry) * 0.08, y: l.y + 0.012, z: l.z + Math.cos(l.ry) * 0.08, r: 0.42, c: WARM, k: 1 });
+    for (const l of this.e.roads?.lamps || []) src.push({ x: l.x + Math.sin(l.ry) * 0.08, y: l.y + 0.012, z: l.z + Math.cos(l.ry) * 0.08, r: l.r || 0.42, c: WARM, k: l.k || 1 });
     for (const it of this.e.buildings?.items.values() || []) {
       const def = CATALOG[it.type]; const sp = SPECIAL[it.type];
-      if (sp === null) continue;
+      if (sp === null || (def.cat === 'quartiers' && it.variant > 2) || it.eteint) continue; // (chantier, ruine, friche : pas âme qui vive)
       const P = POOL[def.cat] || POOL.ville;
       src.push({ x: it.cell.x, y: it.cell.h + 0.042, z: it.cell.z, r: P.r, c: sp || P.c, k: P.k });
     }

@@ -433,7 +433,7 @@ export const EAU = {
     const m = nouveauModele(); const y = plot(m); const vert = rng.pick([0x86b85a, 0x5fae3e, 0x6f9a6a]);
     dalle(m, y, 0xb3bba0);
     for (const [k, x, z, r] of [[0, -0.34, -0.26, 0.24], [1, 0.22, -0.34, 0.21]]) {
-      m.body.cyl(r, r, 0.16, 16, 0xd8d4c8, { x, y, z }); m.body.cyl(r + 0.004, r + 0.004, 0.02, 16, 0x4f8a3a, { x, y: y + 0.14, z }); ladder(m.body, x, z + r + 0.004, y, y + 0.16, 0);
+      m.body.cyl(r, r, 0.16, 16, 0xd8d4c8, { x, y, z }); m.body.cyl(r + 0.004, r + 0.004, 0.02, 16, 0x4f8a3a, { x, y: y + 0.143, z }); ladder(m.body, x, z + r + 0.004, y, y + 0.16, 0);
       animer(m, 'dome' + k, geoDe(g => { g.ball(r, vert, { sy: 0.62 }, 2); g.cyl(0.015, 0.015, 0.03, 6, DARKM, { y: r * 0.6 }); }), pulse(x, y + 0.16, z, 0.07, 0.5 + k * 0.13));
       m.body.box(0.04, 0.05, 0.04, 0x3f7fb5, { x: x + r + 0.02, y: y + 0.05, z }); animer(m, 'agit' + k, helice(0.018, CLAIR), { pivot: [x + r + 0.02, y + 0.104, z], speed: 6 }); // agitateur
     }

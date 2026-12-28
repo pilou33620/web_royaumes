@@ -11,6 +11,12 @@ export const MAT = surface({ snow: true, roughness: 0.7, rim: true });
 export const CONT = new THREE.MeshBasicMaterial({ visible: false });
 /** Un matériau d'une seule couleur (drapeaux, eau, voiles…). */
 export const toon = (couleur, extra = {}) => { const m = surface({ roughness: 0.8 }); m.vertexColors = false; m.color.set(couleur); m.setValues(extra); return m; };
+/** Le matériau du moteur en transparence, sans ombres portées : fantôme de construction, chantier (couleurs par sommet, ou d'une couleur). */
+export const translucide = (opacite, couleur = null) => {
+  const m = surface({ roughness: 0.7 }); m.setValues({ transparent: true, opacity: opacite, depthWrite: false });
+  if (couleur !== null) { m.vertexColors = false; m.color.set(couleur); }
+  return m;
+};
 
 export const boite = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 export const cyl = (rt, rb, h, s = 10) => new THREE.CylinderGeometry(rt, rb, h, s);
@@ -76,9 +82,10 @@ export function put(L, geo, col, x = 0, y = 0, z = 0, ry = 0) {
   couleur(g, col); L.g.push(g);
   return g;
 }
-/** Fige un lot en un groupe, ajouté à parent s'il est donné ; un lot qui porte un modèle du moteur (L.refait) rend ce modèle tel quel. */
+/** Fige un lot en un groupe, ajouté à parent s'il est donné ; un lot qui porte un modèle du moteur (L.refait) rend ce modèle,
+ *  comme tout lot en unités de 10 par case (un jeu qui pose ses lots dans son propre groupe à l'échelle × 0,1, web_power, les veut ainsi). */
 export function fige(L, parent = null, mat = MAT) {
-  if (L.refait) { const g = refait(L.refait.cle, L.refait.fabrique, 0, mat === MAT ? undefined : mat); parent?.add(g); return g; }
+  if (L.refait) { const g = refait(L.refait.cle, L.refait.fabrique, 0, mat === MAT ? undefined : mat); g.scale.setScalar(1); parent?.add(g); return g; }
   const grp = new THREE.Group();
   if (L.g.length) { const m = new THREE.Mesh(fusion(L.g), mat); m.castShadow = m.receiveShadow = true; grp.add(m); }
   if (parent) parent.add(grp);

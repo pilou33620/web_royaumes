@@ -158,7 +158,8 @@ export class CameraRig {
 
   _bind() {
     const d = this.dom;
-    d.style.touchAction = 'none';
+    d.style.touchAction = 'none'; d.style.userSelect = d.style.webkitUserSelect = d.style.webkitTouchCallout = 'none'; d.style.webkitTapHighlightColor = 'transparent'; // (Safari sélectionnait la vue à l'appui maintenu : un voile bleu)
+    for (const k of ['selectstart', 'dragstart']) d.addEventListener(k, e => e.preventDefault());
     d.addEventListener('contextmenu', e => e.preventDefault());
     d.addEventListener('pointerdown', e => this._down(e));
     d.addEventListener('pointermove', e => this._move(e));

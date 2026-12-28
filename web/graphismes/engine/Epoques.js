@@ -12,12 +12,14 @@ import { REFAITS, ruine, troupesDe } from './Empire.js';
 export const EPOQUES = [
   { id: 'gaulois', an: '−52', nom: 'Gaule' },
   { id: 'romain', an: '50', nom: 'Rome' },
-  { id: 'ancien', an: '1700', nom: 'Ancien Régime', palier: 1 },
-  { id: 'lumieres', an: '1750', nom: 'Siècle des Lumières', palier: 2 },
+  { id: 'ancien', an: '1700', nom: 'Ancien Régime', palier: 1, fusion: 'lumieres' }, // (fusion : mêmes quartiers que 1750, plus proposée au choix ; ses types restent pour les jeux et les sauvegardes qui ont les deux dates)
+  { id: 'lumieres', an: '1750', nom: 'XVIIIe siècle', palier: 2 },
   { id: 'empire', an: '1789', nom: 'Révolution et Empire', palier: 3 },
   { id: 'industrie', an: '1816', nom: 'Révolution industrielle', palier: 5 },
   { id: 'moderne', an: '2000', nom: 'Moderne' },
 ];
+/** Les époques à proposer au choix : 1700 et 1750 n'en font plus qu'une. */
+export const EPOQUES_CHOIX = EPOQUES.filter(x => !x.fusion);
 /** Les types du catalogue d'une époque. */
 export const typesDe = (epoque, contenu = 'tous') => Object.keys(CATALOG).filter(id => (CATALOG[id].epoque || 'moderne') === epoque && !CATALOG[id].hidden && accepte(contenu, id)); // contenu : 'quartiers', 'batiments' ou 'tous'
 
@@ -31,8 +33,8 @@ export function teinter(engine, type, couleur) {
   if (!CATALOG[id]) { const R = REFAITS[a[1]][a[0]]; inscrire(id, { ...CATALOG[type], hidden: true }, (rng, v = 0) => R(rng, v, couleur)); engine.buildings.models[id] = new Array(CATALOG[id].variants || 1); }
   return id;
 }
-/** La saison (0 hiver … 3 automne) : le terrain et la végétation la suivent (Terrain, Vegetation) ; les modèles sont réassemblés. */
-export function setSaison(engine, s) { SAISON.v = s; engine.terrain?.setSeason?.(s); engine.vegetation?.setSeason?.(s); engine.buildings.resetModels(); if (engine.liaisons) engine.liaisons.dirty = true; }
+/** La saison (0 hiver … 3 automne) : le terrain et la végétation la suivent (Terrain, Vegetation) ; les modèles sont réassemblés (peu à peu : Buildings.perimer). */
+export function setSaison(engine, s) { SAISON.v = s; engine.terrain?.setSeason?.(s); engine.vegetation?.setSeason?.(s); engine.buildings.perimer(); if (engine.liaisons) { engine.liaisons.dirty = true; engine.liaisons.attente = 3; } }
 
 Object.assign(CATEGORIES, { habitat: 'Habitat', ressources: 'Ressources', artisanat: 'Artisanat', commerce: 'Commerce', services: 'Services', militaire: 'Militaire', admin: 'Expansion', batiments: 'Bâtiments', armee: 'Armée', agents: 'Agents', defense: 'Défense' });
 
@@ -80,7 +82,7 @@ for (const { id: ep, palier } of EPOQUES) {
     if (palier) { ANCIEN[`${ep}_${cle}`] = [cle, ep]; inscrire(`${ep}_${cle}_ruine`, { name: `${name} (incendié)`, cat, epoque: ep, hidden: true, ...lien(cle) }, (rng) => ruine(B[cle](rng, 0, ROY))); }
   }
   // armées, régiments, agents
-  if (palier) { troupe('armee', { name: 'Armée', cat: 'militaire' }); for (const [cle, name] of REGIMENTS) troupe('armee_' + cle, { name, cat: 'militaire' }); }
+  if (palier) { troupe('armee', { name: 'Armée', cat: 'militaire' }); for (const [cle, name] of REGIMENTS) troupe('armee_' + cle, { name, cat: 'militaire', hidden: !cle.startsWith('garde') }); } // (seulement des troupes françaises dans les listes ; les autres régiments restent posables par leur type)
   else for (const [cle, name] of ARMEES_ANTIQUES[ep]) troupe(cle, { name, cat: 'armee' });
   for (const [type, name] of Object.entries(AGENTS)) troupe('agent_' + type, { name, cat: 'agents' });
   // défenses
@@ -111,7 +113,7 @@ export function populateEpoque(engine, rng, epoque) {
   const prendre = pred => { const i = libres.findIndex(pred); return i >= 0 ? libres.splice(i, 1)[0] : null; };
   const contenu = CONTENUS[engine.contenu] ? engine.contenu : 'tous', Q = contenu !== 'batiments', Bat = contenu !== 'quartiers';
   const ere = EPOQUES.find(x => x.id === epoque), tout = typesDe(epoque);
-  const quartiers = Q ? tout.filter(id => genre(id) === 'quartier') : [], batiments = Bat ? tout.filter(id => !['defense', 'agents', 'quartiers'].includes(CATALOG[id].cat)) : [];
+  const quartiers = Q ? tout.filter(id => genre(id) === 'quartier' && !CATALOG[id].eau) : [] /* (pas les variantes au fil de l'eau : leur canal doit rejoindre une rivière) */, batiments = Bat ? tout.filter(id => !['defense', 'agents', 'quartiers'].includes(CATALOG[id].cat)) : [];
   const mairie = Q ? quartiers.find(id => /_q_centre$/.test(id)) : batiments.find(id => /_(hotel|chef|forum)$/.test(id)), troupes = id => /armee/.test(CATALOG[id].cat + id);
   // les ouvrages du monde vivant d'abord : ils gardent leurs cases (et celles du camp de siège autour du fort)
   const defense = routes.slice().sort((a, b) => b.length - a.length)[0];

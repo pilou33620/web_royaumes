@@ -7,6 +7,8 @@ import * as THREE from '../three/three.module.js';
 import { CORNERS, hexDistance } from './hex.js';
 import { Geo, nouveauModele as M, geoDe } from './models.js';
 import { REFAITS, troupesDe, KIT } from './Empire.js';
+import './Quartiers.js'; // (avant QuartiersInde.js : ces modules s'importent en rond, celui-ci doit ouvrir)
+import { chhatri } from './QuartiersInde.js';
 import { monter, animer, majLueurs, MAT, FEN } from './Maquette.js';
 import { makeRng } from './noise.js';
 import { U } from './shared.js';
@@ -16,6 +18,12 @@ const ROLES = ['rapide', 'zone', 'lent', 'loin'], GENRES = ['fantassin', 'rapide
 const MISSIONS = ['duel', 'sabotage', 'assassinat', 'espionnage', 'apaisement', 'diplomate', 'pris', 'inciter', 'voler_tech', 'universite', 'denoncer', 'expulsion'];
 const eau = c => c && c.h < 0, plat = c => c && c.h >= 0 && c.h < 0.5;
 
+/** Les remparts des styles d'Inde et d'Orient : la couleur des murs, tour(g, x, z, rayon, hauteur). */
+const MURAILLES = {
+  inde: { c: 0xc06a4c, toit: 0xb8553c, tour: (g, x, z, r, h) => { g.cyl(r, r * 1.15, h, 10, 0xb05a40, { x, z }); g.cyl(r * 1.18, r, 0.014, 10, 0xe8c8a0, { x, y: h, z }); chhatri(g, x, z, h + 0.014, r * 0.62, 0xf6f1e6); } },
+  ottoman: { c: 0xd2c4a4, toit: 0x8a97a4, tour: (g, x, z, r, h) => { g.cyl(r, r * 1.1, h, 12, 0xc9bb9e, { x, z }); g.cyl(r * 1.12, r, 0.014, 12, 0xe6dcc6, { x, y: h, z }); g.cone(r * 1.2, r * 1.6, 12, 0x8a97a4, { x, y: h + 0.014, z }); } },
+  maghreb: { c: 0xd8a878, toit: 0x2f8a6a, tour: (g, x, z, r, h) => { g.box(r * 1.9, h, r * 1.9, 0xcc9866, { x, z }); g.box(r * 2.1, 0.012, r * 2.1, 0xe8c89c, { x, y: h, z }); for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.box(r * 0.55, 0.035, r * 0.55, 0xcc9866, { x: x + a * r * 0.7, y: h + 0.012, z: z + b * r * 0.7 }); } },
+};
 export class Anciens {
   constructor(engine) {
     this.e = engine; this.racine = new THREE.Group(); this.racine.name = 'anciens'; engine.scene.add(this.racine);
@@ -94,21 +102,23 @@ export class Anciens {
     return prises;
   }
 
+  /** (MURAILLES : dans une ville d'Inde ou d'Orient, KIT.style('inde' | 'ottoman' | 'maghreb') avant l'appel, la pierre et les tours du pays.) */
   /** Les remparts : une enceinte autour de la capitale (et de ses voisines dès le niveau 3), ouverte par une porte sur chaque route.
    *  1 palissade · 2 muraille crénelée · 3 et 4 remparts bastionnés à terre-plein, avec échauguettes. */
   /** Enceinte de la ville T, au niveau de fortification f. enceinte : les cases enclavées (par défaut T, et ses voisines dès f = 3) ;
-   *  une grande enceinte est fondue en un seul objet, avec quelques gardes en ronde. */
-  remparts(T, f, enceinte = null) {
-    const K = KIT, C = K.couleurs(), S = new Set(enceinte || (f >= 3 ? [T, ...T.n.filter(plat)] : [T])), R = 0.96, pierre = 0xcfc4ac;
+   *  une grande enceinte est fondue en un seul objet, avec quelques gardes en ronde. breches : Set de c.i * 6 + côté, les pans tombés (siège). */
+  remparts(T, f, enceinte = null, breches = null) {
+    const K = KIT, C = K.couleurs(), S = new Set(enceinte || (f >= 3 ? [T, ...T.n.filter(plat)] : [T])), R = 0.96, ST = MURAILLES[K.ere()], pierre = ST?.c ?? 0xcfc4ac, toit = ST?.toit ?? 0x5d6f80;
     const tout = enceinte && M(); let gardes = 0;
     for (const c of S) {
       const m = M(); let ronde = null;
       for (let i = 0; i < 6; i++) {
-        const v = c.n[i]; if (S.has(v) || (enceinte && v && v.h < 0)) continue; /* (pas de mur face à l'eau : le port s'ouvre sur la mer) */ const [ax, az] = CORNERS[i].map(q => q * R), [bx, bz] = CORNERS[(i + 1) % 6].map(q => q * R), porte = v && ((v.road && (c.road || c === T)) || (c.river && v.river)); /* (sur un fleuve : une porte d'eau) */
-        const mur = (x0, z0, x1, z1) => { if (f === 1) K.palissade(m, x0, z0, x1, z1, 0.11); else if (f === 2) { const L = Math.hypot(x1 - x0, z1 - z0), ry = -Math.atan2(z1 - z0, x1 - x0), X = (x0 + x1) / 2, Z = (z0 + z1) / 2; m.body.box(L, 0.16, 0.05, pierre, { x: X, z: Z, ry }); for (let k = 0; k < Math.round(L / 0.07); k += 2) m.body.box(0.035, 0.03, 0.05, pierre, { x: x0 + (x1 - x0) * (k + 0.5) / Math.round(L / 0.07), y: 0.16, z: z0 + (z1 - z0) * (k + 0.5) / Math.round(L / 0.07), ry }); } else K.rempart(m, x0, z0, x1, z1, 0.12 + (f - 3) * 0.03, pierre); };
-        if (porte) { const p = (k) => [ax + (bx - ax) * k, az + (bz - az) * k]; mur(ax, az, ...p(0.34)); mur(...p(0.66), bx, bz); for (const k of [0.34, 0.66]) { const [x, z] = p(k); f === 1 ? m.body.cyl(0.03, 0.035, 0.2, 6, C.BRUN, { x, z }) : (m.body.box(0.09, 0.24, 0.09, pierre, { x, z, ry: -Math.atan2(bz - az, bx - ax) }), m.body.cone(0.07, 0.07, 4, 0x5d6f80, { x, y: 0.24, z, ry: 0.785 })); K.torche(m, x * 0.9, z * 0.9, 0.12); } const [x, z] = p(0.5); m.body.box(Math.hypot(bx - ax, bz - az) * 0.34, 0.03, 0.06, f === 1 ? C.BRUN : pierre, { x, y: 0.2, z, ry: -Math.atan2(bz - az, bx - ax) }); } // la porte : deux tours, un linteau
+        const v = c.n[i]; if (S.has(v) || (enceinte && v && v.h < 0)) continue; /* (pas de mur face à l'eau : le port s'ouvre sur la mer) */ const [ax, az] = CORNERS[i].map(q => q * R), [bx, bz] = CORNERS[(i + 1) % 6].map(q => q * R), porte = v && (((v.road || v.rail) && (c.road || c === T || !!enceinte)) || (c.river && v.river) || (v.river && !!enceinte)); /* (une porte d'eau vers la rivière ; une grande enceinte : une porte sur chaque route qui arrive) */ /* (sur un fleuve : une porte d'eau) */
+        const mur = (x0, z0, x1, z1) => { if (f === 1) K.palissade(m, x0, z0, x1, z1, 0.11); else if (f === 2 || ST) { const L = Math.hypot(x1 - x0, z1 - z0), H = 0.1 + f * 0.03, ry = -Math.atan2(z1 - z0, x1 - x0), X = (x0 + x1) / 2, Z = (z0 + z1) / 2; m.body.box(L, H, 0.05, pierre, { x: X, z: Z, ry }); for (let k = 0; k < Math.round(L / 0.07); k += 2) m.body.box(0.035, 0.03, 0.05, pierre, { x: x0 + (x1 - x0) * (k + 0.5) / Math.round(L / 0.07), y: H, z: z0 + (z1 - z0) * (k + 0.5) / Math.round(L / 0.07), ry }); } else K.rempart(m, x0, z0, x1, z1, 0.12 + (f - 3) * 0.03, pierre); };
+        if (porte) { const p = (k) => [ax + (bx - ax) * k, az + (bz - az) * k]; mur(ax, az, ...p(0.34)); mur(...p(0.66), bx, bz); for (const k of [0.34, 0.66]) { const [x, z] = p(k); f === 1 ? m.body.cyl(0.03, 0.035, 0.2, 6, C.BRUN, { x, z }) : (m.body.box(0.09, 0.24, 0.09, pierre, { x, z, ry: -Math.atan2(bz - az, bx - ax) }), ST ? ST.tour(m.body, x, z, 0.05, 0.27) : m.body.cone(0.07, 0.07, 4, toit, { x, y: 0.24, z, ry: 0.785 })); K.torche(m, x * 0.9, z * 0.9, 0.12); } const [x, z] = p(0.5); m.body.box(Math.hypot(bx - ax, bz - az) * 0.34, 0.03, 0.06, f === 1 ? C.BRUN : pierre, { x, y: 0.2, z, ry: -Math.atan2(bz - az, bx - ax) }); } // la porte : deux tours, un linteau
+        else if (breches?.has(c.i * 6 + i)) { const p = (k) => [ax + (bx - ax) * k, az + (bz - az) * k]; mur(ax, az, ...p(0.32)); mur(...p(0.68), bx, bz); const ry = -Math.atan2(bz - az, bx - ax); for (let k = 0; k < 9; k++) { const [x, z] = p(0.34 + (k % 5) * 0.08); m.body.box(0.05 + (k % 3) * 0.02, 0.025 + (k % 2) * 0.02, 0.05, k % 2 ? pierre : 0xa89a80, { x: x + ((k * 7) % 5 - 2) * 0.012, y: (k > 4 ? 0.02 : 0), z: z + ((k * 3) % 5 - 2) * 0.016, ry: ry + k }); } } // la brèche : le mur tombé, ses éboulis
         else { mur(ax, az, bx, bz); if (!ronde) ronde = [[c.x + ax * 0.97, c.h + (f === 1 ? 0 : f === 2 ? 0 : 0.14), c.z + az * 0.97], [c.x + bx * 0.97, c.h + (f >= 3 ? 0.14 : 0), c.z + bz * 0.97]]; }
-        if (!S.has(c.n[(i + 5) % 6])) { f >= 3 ? (m.body.cyl(0.08, 0.1, 0.16, 8, pierre, { x: ax * 1.02, z: az * 1.02 }), m.body.cyl(0.03, 0.03, 0.06, 6, pierre, { x: ax * 1.06, y: 0.16, z: az * 1.06 }), m.body.cone(0.04, 0.05, 6, 0x5d6f80, { x: ax * 1.06, y: 0.22, z: az * 1.06 })) : f === 2 ? (m.body.cyl(0.06, 0.07, 0.22, 8, pierre, { x: ax, z: az }), m.body.cone(0.075, 0.08, 8, 0xa8553a, { x: ax, y: 0.22, z: az })) : m.body.cyl(0.03, 0.035, 0.16, 6, C.BRUN, { x: ax, z: az }); } // bastion, tour d'angle ou gros pieu
+        if (!S.has(c.n[(i + 5) % 6])) { ST && f > 1 ? ST.tour(m.body, ax, az, f >= 3 ? 0.095 : 0.07, f >= 3 ? 0.26 : 0.22) : f >= 3 ? (m.body.cyl(0.08, 0.1, 0.16, 8, pierre, { x: ax * 1.02, z: az * 1.02 }), m.body.cyl(0.03, 0.03, 0.06, 6, pierre, { x: ax * 1.06, y: 0.16, z: az * 1.06 }), m.body.cone(0.04, 0.05, 6, 0x5d6f80, { x: ax * 1.06, y: 0.22, z: az * 1.06 })) : f === 2 ? (m.body.cyl(0.06, 0.07, 0.22, 8, pierre, { x: ax, z: az }), m.body.cone(0.075, 0.08, 8, 0xa8553a, { x: ax, y: 0.22, z: az })) : m.body.cyl(0.03, 0.035, 0.16, 6, C.BRUN, { x: ax, z: az }); } // bastion, tour d'angle ou gros pieu
       }
       if (m.body.empty) continue; if (c === T) K.drapeau(m, CORNERS[0][0] * R, 0.16, CORNERS[0][1] * R, undefined, 0.16);
       if (tout) for (const k of ['body', 'win', 'neon']) { const P = m[k].pos; for (let j = 0; j < P.length; j += 3) { P[j] += c.x - T.x; P[j + 1] += c.h - T.h; P[j + 2] += c.z - T.z; } tout[k].merge(m[k]); }

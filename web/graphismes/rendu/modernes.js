@@ -5,14 +5,13 @@
 //   import { BAT, QBAT, bFerme, modele, animer, INSTALLATIONS, QUARTIERS, EPOQUES } from './modernes.js';
 //   const m = modele(BAT.nucleaire, 1); scene.add(m.groupe); animer(m);   // groupe à l'échelle du plateau (× 0,1)
 import { THREE, chaqueImage, pres } from './scene.js';
-import { lot, fige } from './toon.js';
+import { lot, fige, translucide } from './toon.js';
 import { climat, bouffee } from './vie.js';
 import { reflets, eteint } from './crises.js';
 import { feuPhare } from './nuit.js';
 import { ENERGIE } from '../engine/InstallationsEnergie.js';
 import { EAU } from '../engine/InstallationsEau.js';
 import { makeRng } from '../engine/noise.js';
-import { surfaceMaterial } from '../engine/shared.js';
 import { geoDe } from '../engine/models.js';
 import { FEN, LUEUR } from '../engine/Maquette.js';
 import { modeleRefait, dansLot, oiseauRefait, arbreRefait, tasRefait, grueRefaite, pyloneRefait } from './refaits.js';
@@ -62,7 +61,7 @@ const relais = cles => Object.fromEntries(cles.map(cle => [cle, dessin(cle, INST
 /** Les installations : un dessin (L, ex) par clé, à donner à modele(). */
 const BAT = relais(['solaire', 'eolien', 'offshore', 'barrage', 'charbon', 'gaz', 'tac', 'biomasse', 'nucleaire', 'smr', 'fusion', 'batterie', 'poste', 'frontiere', 'grue', 'charbonG', 'usine', 'fil', 'fioul',
   'prise', 'potab', 'chateau', 'reservoir', 'forage', 'source', 'pompage', 'step', 'lagunage', 'dessal', 'forageP', 'decharge', 'decheterie', 'compost', 'tri', 'dangereux', 'garage', 'quai', 'metha', 'incin']);
-/** Les quartiers. */
+/** Les quartiers modernes : QBAT[cle](L, ex). */
 const QBAT = relais(['centre', 'residentiel', 'affaires', 'industriel', 'hopital', 'village']);
 /** La ferme : cultures, ou élevage. */
 const bFerme = (L, elevage, ex) => dessin('ferme' + (elevage ? 'E' : 'C'), rng => ENERGIE.ferme(rng, !!elevage))(L, ex);
@@ -107,7 +106,7 @@ function debordDecharge(n = 1) {
 export { BAT, QBAT, bFerme, rotor, pylone, semer, piece, oiseaux, fum, arbreVent, arbre, toit, sol, debordDecharge };
 
 // ------------------------------------------------------------------ assemblage et animations
-const CHANT = Object.assign(surfaceMaterial({ roughness: .7 }), { flatShading: true, transparent: true, opacity: .42, depthWrite: false }); // (le matériau du moteur, en transparence)
+const CHANT = translucide(.42); // (le matériau du moteur, en transparence)
 const BALLE = geoDe(g => g.ball(.55, 0xfff1a0)); // une particule du courant, dans le matériau lumineux du moteur
 
 /** Assemble un modèle : { groupe (THREE.Group à l'échelle du plateau : une case de 10 → 1), fumees: [[x, y, z, vapeur]] (coordonnées

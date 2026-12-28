@@ -26,7 +26,7 @@ function cheminee(m, x, z, y, h, r, c1, c2 = c1, type = 'smoke', rate = 4, seg =
 }
 /** Tour de refroidissement (hyperboloïde) sur ses béquilles, panache de vapeur. */
 function tourRefroid(m, x, z, y, s = 1, rate = 7) {
-  m.body.lathe([[0.3, 0.04], [0.24, 0.3], [0.18, 0.62], [0.2, 0.9], [0.205, 0.92]].map(([a, b]) => [a * s, b * s]), 18, (xx, yy) => (yy - y > 0.86 * s ? 0xd9d4cc : PAL.white), { x, y, z });
+  m.body.lathe([[0.3, 0.04], [0.24, 0.3], [0.18, 0.62], [0.2, 0.9], [0.205, 0.92], [0.193, 0.92], [0.172, 0.64], [0, 0.62]] /* (et l'intérieur, vu d'en haut) */.map(([a, b]) => [a * s, b * s]), 18, (xx, yy) => (yy - y > 0.86 * s ? 0xd9d4cc : PAL.white), { x, y, z });
   m.body.cyl(0.31 * s, 0.31 * s, 0.012, 18, 0xc9c3b8, { x, y, z });
   for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; m.body.seg([x + Math.cos(a) * 0.3 * s, y, z + Math.sin(a) * 0.3 * s], [x + Math.cos(a + 0.26) * 0.3 * s, y + 0.045 * s, z + Math.sin(a + 0.26) * 0.3 * s], 0.006, 0xc9c3b8); }
   m.neon.box(0.018, 0.018, 0.018, ROUGE, { x: x + 0.2 * s, y: y + 0.92 * s, z });
@@ -503,9 +503,9 @@ export const ENERGIE = {
   hopital(rng) { // hôpital : barre d'hospitalisation à croix rouge, plateau technique, urgences sous auvent, hélisurface, ambulance, jardin
     const m = M(); const y = plot(m);
     sol(m, y, 0xd7dfcf, 0.78);
-    m.body.box(0.6, 0.42, 0.22, 0xfbfaf6, { x: -0.06, y, z: -0.26 }); for (let k = 1; k <= 5; k++) m.body.box(0.61, 0.008, 0.23, k === 5 ? 0xe0453a : 0xd9e2e6, { x: -0.06, y: y + k * 0.084 - 0.008, z: -0.26 }); // barre d'hospitalisation
+    m.body.box(0.6, 0.42, 0.22, 0xfbfaf6, { x: -0.06, y, z: -0.26 }); for (let k = 1; k <= 5; k++) m.body.box(0.61, 0.008, 0.23, k === 5 ? 0xe0453a : 0xd9e2e6, { x: -0.06, y: y + k * 0.084 - 0.005, z: -0.26 }); // barre d'hospitalisation
     windows(m, 0.6, 0.42, 0.22, y, 8, 5, { x: -0.06, z: -0.26 }); m.body.box(0.1, 0.5, 0.12, 0xe6eef2, { x: -0.06, y, z: -0.13 }); m.win.box(0.06, 0.44, 0.006, 0xcfeaf2, { x: -0.06, y: y + 0.03, z: -0.068 }); // cage d'escalier vitrée
-    for (const [w, d] of [[0.16, 0.05], [0.05, 0.16]]) m.neon.box(w, 0.012, d, 0xe0453a, { x: 0.12, y: y + 0.421, z: -0.26 });                                // croix rouge sur le toit
+    for (const [w, d] of [[0.16, 0.05], [0.05, 0.16]]) m.neon.box(w, 0.012, d, 0xe0453a, { x: 0.12, y: y + 0.424, z: -0.26 });                                // croix rouge sur le toit
     m.body.box(0.06, 0.06, 0.004, PAL.white, { x: -0.06, y: y + 0.42, z: -0.068 }); for (const [w, h] of [[0.04, 0.012], [0.012, 0.04]]) m.neon.box(w, h, 0.004, 0xe0453a, { x: -0.06, y: y + 0.45 - h / 2, z: -0.064 });
     halle(m, 0.3, 0.1, y, 0.3, 0.2, 0.36, 0xf4f3ee, 0x3fb7a8, 3, 2, Math.PI / 2); m.body.box(0.1, 0.04, 0.08, 0xc8ccd4, { x: 0.3, y: y + 0.2, z: 0.1 }); ventilo(m, 0.3, y + 0.24, 0.1, 'ventilo', 0.03); // plateau technique
     m.body.box(0.2, 0.008, 0.12, 0xe0453a, { x: 0.02, y: y + 0.09, z: 0.12 }); for (const x of [-0.07, 0.11]) m.body.box(0.008, 0.09, 0.008, PAL.white, { x, y, z: 0.17 }); m.win.box(0.1, 0.07, 0.006, 0xcfeaf2, { x: 0.02, y, z: 0.062 }); m.body.box(0.2, 0.1, 0.06, 0xfbfaf6, { x: 0.02, y, z: 0.03 }); // urgences : auvent rouge
